@@ -198,16 +198,26 @@ h5SliAaRequestTuple(unsigned long numChips, unsigned long nwaySli,
  * (voodoo-cleanroom/vcr-kmd/miniport/vcrmp_sli.c), which ports dos_mode.c
  * hwcSetSLIAAMode (D: lines below) and matches the vendor W2K miniport's list.
  * A tuple with no row gets no cfgVideoCtrl0/1/2 from ANY of them, while every
- * other SLI/AA register of every chip is still programmed. The retro-agent test
- * test_h5_sliaa_tuple.c runs vcrmp_sli.c itself over every tuple and requires
- * this table to equal its branch set exactly.
+ * other SLI/AA register of every chip is still programmed.
  *
  * Normalised as the kernel reads a request: the sample field only counts with
- * AA, and a request with neither SLI nor AA is a disable, never a mode. Two
- * branches test the sample field as a boolean (`high`), so an 8-sample request
- * on 2 chips is programmed as their 4-sample mode; the table says the same. */
+ * AA, and a request with neither SLI nor AA is a disable, never a mode.
+ *
+ * NARROWER than video_mux() by the kernel safety net's input checks
+ * (vcr_sli_combo_ok, vcr-kmd 412b03c), so Glide and the kernel it runs on agree
+ * shape for shape:
+ *   - 1 chip: 2-sample AA only (the branch ignores the sample field, so a
+ *     4/8-sample request would be programmed as 2-sample);
+ *   - 2 chips without SLI: 2 or 4 samples, never 8 (the 4-sample branches test
+ *     the field as a boolean, so 8 would be programmed as 4 samples over a
+ *     buffer layout Glide never chose - upstream's per-board switch has no
+ *     2-chip 8-sample row).
+ * Glide sends none of those six from any control-panel setting; the table
+ * only refuses them. The retro-agent test test_h5_sliaa_tuple.c runs
+ * vcrmp_sli.c itself over every tuple: it requires this table to equal the
+ * kernel's set when the kernel carries vcr_sli_combo_ok, and before that to be
+ * video_mux()'s set minus exactly those six. */
 #define H5SLIAA_ANY     0xffUL     /* any value */
-#define H5SLIAA_NONZERO 0xfeUL     /* 1 or 2: the branch tests the field as a boolean */
 
 static __inline int
 hwcSliAaTupleSupported(unsigned long chips, unsigned long sli, unsigned long aa,
@@ -215,9 +225,9 @@ hwcSliAaTupleSupported(unsigned long chips, unsigned long sli, unsigned long aa,
 {
   static const unsigned char rows[][5] = {
     /* chips sli aa  high  analog        kernel branch (dos_mode.c) */
-    { 1, 0, 1, 0xff, 0xff },    /* D:928-939   1 chip, 2-sample AA */
-    { 2, 0, 1, 0xfe, 0 },       /* D:940-967   2 chips, 4-sample digital AA (`high`: 8 too) */
-    { 2, 0, 1, 0xfe, 1 },       /* D:968-991   2 chips, 4-sample analog AA (`high`: 8 too) */
+    { 1, 0, 1, 0, 0xff },       /* D:928-939   1 chip, 2-sample AA */
+    { 2, 0, 1, 1, 0 },          /* D:940-967   2 chips, 4-sample digital AA */
+    { 2, 0, 1, 1, 1 },          /* D:968-991   2 chips, 4-sample analog AA */
     { 2, 1, 0, 0, 0 },          /* D:992-1018  2-way digital SLI */
     { 2, 1, 0, 0, 1 },          /* D:1019-1044 2-way analog SLI */
     { 4, 1, 0, 0, 1 },          /* D:1019-1044 4-way analog SLI */
@@ -246,8 +256,7 @@ hwcSliAaTupleSupported(unsigned long chips, unsigned long sli, unsigned long aa,
     return 0;                   /* every kernel refuses it */
   for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
     if (rows[i][0] == chips && rows[i][1] == sli && rows[i][2] == aa &&
-        (rows[i][3] == H5SLIAA_ANY || rows[i][3] == high ||
-         (rows[i][3] == H5SLIAA_NONZERO && high != 0)) &&
+        rows[i][3] == high &&
         (rows[i][4] == H5SLIAA_ANY || rows[i][4] == analog))
       return 1;
   return 0;
