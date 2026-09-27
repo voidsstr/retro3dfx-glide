@@ -873,8 +873,14 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
 /* [retro3dfx] RETRO3DFX_PARTIALROW: this Glide's
  * grTexDownloadMipMapLevelPartialRowExt aligns min_s correctly (gtexdl.c).
  * An ICD may send sub-row texture patches only when it sees this token -
- * other Glides carry the original `min_s &= 2` bug. */
-#define NAPALM_EXT_STR	"PIXEXT COMBINE TEXFMT RETRO3DFX_PARTIALROW "
+ * other Glides carry the original `min_s &= 2` bug.
+ * RETRO3DFX_SLIAA_GUARD: this Glide refuses an SLI/AA request no kernel can
+ * program, honours the kernel's refusal (giving the display back), refuses a
+ * multi-chip AA LFB read and never resets the master of a busy multi-chip
+ * SLI/AA board (fork 631221b and later). A Glide without it froze the V5 6000
+ * on cfg 1 - a tool may open an AA configuration only when it sees this.
+ * RETRO3DFX_AA_TRACE: FX_GLIDE_TRACE (the flushed step trace) is built in. */
+#define NAPALM_EXT_STR	"PIXEXT COMBINE TEXFMT RETRO3DFX_PARTIALROW RETRO3DFX_SLIAA_GUARD RETRO3DFX_AA_TRACE "
 
 GR_DIENTRY(grGetString, const char *, (FxU32 pname))
 {

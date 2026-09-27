@@ -304,7 +304,14 @@ h5SliAaLfbReadOk(unsigned long pixelSample, unsigned long chipCount, int optIn)
  * exercised action that can turn a busy board into a frozen one (upstream
  * spun in user mode instead). There it is skipped and the wait reports
  * failure: the open fails cleanly, the close skips its register restore and
- * still releases exclusive mode. */
+ * still releases exclusive mode. That includes cfg 5 (4-way SLI) and 2-chip
+ * SLI: a close whose board is still busy past the bound skips the SLI/AA
+ * DISABLE escape too (it is not sent to a board that never went idle) - on
+ * vcr-kmd the release's mode restore turns SLI/AA off in the kernel instead
+ * (IOCTL_VCR_RESTORE_MODE -> VcrHwSetMode -> VcrSliOff); another kernel may
+ * leave it programmed until its next mode set. hwcRestoreVideo says so (trace
+ * + RETRO_GLIDE_MAPLOG). Under 215a9e7 the master reset and its re-check could
+ * still reach the disable; upstream spun forever instead. */
 static __inline int
 h5SliAaIdleResetOk(unsigned long numChips, unsigned long nwaySli,
                    unsigned long pixelSample)

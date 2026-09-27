@@ -1047,7 +1047,20 @@ assertDefaultState( void )
  * returned), and "executed:" names one they did (reg = SST_BUSY still set
  * after the bound, val = the status read). grFinish adds a nopCMD and a bump
  * to the stream: level 2 is a diagnostic mode, not the default. Level 0/1:
- * nothing at all. */
+ * nothing at all.
+ *
+ * Only INSIDE grSstWinOpenExt (trSyncInOpen: set at its start, cleared at
+ * "winopen: done" and by grSstWinClose). _grAAOffsetValue and
+ * _grEnableSliCtrl, which the open's steps call, are also reached from
+ * grEnable/grDisable(GR_AA_MULTI_SAMPLE), texture-buffer switches, every SLI
+ * READ lock/unlock and the close - a sync there is traffic the untraced run
+ * never makes, in the windows being diagnosed. And once one grFinish gives up
+ * with the board still busy, no further sync is made in this process
+ * (trSyncGaveUp): each would cost grFinish's whole bound again on a board
+ * known to be stuck, and add commands to it. */
+static int trSyncInOpen;        /* 1 from grSstWinOpenExt's start to "winopen: done" */
+static int trSyncGaveUp;        /* 1 after a sync ended with SST_BUSY still set */
+
 static void
 _grTraceSync(const char *step)
 {
@@ -1056,12 +1069,19 @@ _grTraceSync(const char *step)
 
   if (hwcTraceLevel() < 2)
     return;
+  if (!trSyncInOpen || trSyncGaveUp)
+    return;
   sprintf(line, "sync: grFinish after %.120s", step);
   hwcTrace(line, 0, 0);
   grFinish();
   status = _grSstStatus();
   sprintf(line, "executed: %.120s", step);
   hwcTrace(line, (status & SST_BUSY) ? 1 : 0, status);
+  if (status & SST_BUSY) {
+    trSyncGaveUp = 1;
+    hwcTrace("sync: board still BUSY after grFinish's bound - NO further syncs in this process",
+             1, status);
+  }
 }
 
 #ifndef	DRI_BUILD
@@ -1128,8 +1148,24 @@ clearBuffers( GrGC *gc )
 } /* clearBuffers */
 #endif	/* defined(DRI_BUILD) */
 
-static void 
-doSplash( void ) 
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32) && (defined(GLIDE_SPLASH)||defined(GLIDE_PLUG))
+/* [retro3dfx AA-TRACE] FX_GLIDE_NO_PLUGIN=1 (process environment only, exactly
+ * "1"): do not load the third-party splash plugin (3dfxspl3.dll) at all -
+ * exactly as if the DLL were absent, a case upstream already handles (no
+ * splash, no shameless plug). FX_GLIDE_NO_SPLASH does NOT do this: it gates
+ * grSplash() only, and the plugin's init - which draws through Glide - still
+ * runs inside grSstWinOpen. A traced AA open that must not have a plugin as a
+ * variable sets both (glidelab --trace). Off by default: nothing changes. */
+static FxBool
+_grNoPlugin(void)
+{
+  const char *e = getenv("FX_GLIDE_NO_PLUGIN");
+  return (e && strcmp(e, "1") == 0) ? FXTRUE : FXFALSE;
+}
+#endif
+
+static void
+doSplash( void )
 {
 #if defined(GLIDE_SPLASH) || ((GLIDE_PLATFORM & GLIDE_OS_WIN32) && defined(GLIDE_PLUG))
   GR_DCL_GC;
@@ -1151,7 +1187,9 @@ doSplash( void )
      * during the open: say whether it is there and whether it ran */
     hwcTrace("splash: LoadLibrary 3dfxspl3.dll (reg=already loaded)",
              gc->pluginInfo.moduleHandle != NULL, 0);
-    if (gc->pluginInfo.moduleHandle == NULL) gc->pluginInfo.moduleHandle = LoadLibrary("3dfxspl3.dll");
+    if (gc->pluginInfo.moduleHandle == NULL && _grNoPlugin())
+      hwcTrace("splash: plugin load SKIPPED (FX_GLIDE_NO_PLUGIN=1)", 0, 0);
+    else if (gc->pluginInfo.moduleHandle == NULL) gc->pluginInfo.moduleHandle = LoadLibrary("3dfxspl3.dll");
     didLoad = (gc->pluginInfo.moduleHandle != NULL);
     hwcTrace("splash: plugin present", didLoad, 0);
     if (didLoad) {
@@ -1544,7 +1582,11 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
                    nColBuffers, nAuxBuffers);
 
     GR_CHECK_F(FN_NAME, !gc, "no SST selected as current (gc==NULL)");
-  
+
+    /* [retro3dfx AA-TRACE] level-2 syncs from here to "winopen: done" only
+     * (_grTraceSync); a failed open leaves it for grSstWinClose/the next open */
+    trSyncInOpen = 1;
+
     /*
     ** check if the environment variable for triple buffering is on
     */
@@ -3097,6 +3139,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
        --------------------------------------------------------*/
     hwcTrace("winopen: doSplash", 0, 0);
     doSplash();
+    trSyncInOpen = 0;
     hwcTrace("winopen: done", 0, 0);
 
     gc->windowed = FXFALSE;
@@ -3154,6 +3197,10 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
 #define FN_NAME "grSstWinClose"  
   GrGC* gc = (GrGC*)context;
   GDBG_INFO(80, FN_NAME"(0x%X)\n", context);
+
+  /* [retro3dfx AA-TRACE] a close is never synced at level 2 - also after an
+   * open that failed before "winopen: done" */
+  trSyncInOpen = 0;
 
   if (!gc)
     return FXFALSE;
@@ -3998,11 +4045,14 @@ _grAAOffsetValue(FxU32 *xOffset,
     REG_GROUP_BEGIN(BROADCAST_ID, aaCtrl, 1, 0x1);
     REG_GROUP_SET(hw, aaCtrl, aaCtrl);
     REG_GROUP_END();
-    _grTraceSync("aaCtrl: fifo write");
 
   }
-  
+
   _grChipMask( gc->chipmask );
+  /* [retro3dfx AA-TRACE] level 2: once, with every chip's aaCtrl queued and
+   * the chip mask back - never with one chip selected and some chips on the
+   * new value, a state upstream never polls in */
+  _grTraceSync("aaCtrl: fifo writes, every chip (chip mask restored)");
 
   /* Force fogMode to be updated */
   INVALIDATE(fogMode);
@@ -4073,11 +4123,12 @@ _grEnableSliCtrl(void)
     REG_GROUP_BEGIN(BROADCAST_ID, sliCtrl, 1, 0x1);
     REG_GROUP_SET(hw, sliCtrl, sliCtrl);
     REG_GROUP_END();
-    _grTraceSync("sliCtrl: fifo write");
-    
+
   }
-  
+
   _grChipMask( gc->chipmask );
+  /* [retro3dfx AA-TRACE] level 2: once, after the loop (see _grAAOffsetValue) */
+  _grTraceSync("sliCtrl: fifo writes, every chip (chip mask restored)");
   
 #undef FN_NAME
 } /* _grEnableSliCtrl */

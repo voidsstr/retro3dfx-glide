@@ -988,6 +988,11 @@ FxBool hwcTraceOn(void)
   return FXFALSE;
 }
 
+FxBool hwcTraceCfgOn(void)
+{
+  return FXFALSE;
+}
+
 void hwcTrace(const char *step, FxU32 reg, FxU32 val)
 {
   (void) step; (void) reg; (void) val;

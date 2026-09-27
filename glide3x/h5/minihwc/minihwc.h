@@ -750,14 +750,25 @@ extern void hwcSLIReadDisable(hwcBoardInfo *binfo);
  * LFB-read paths. FX_GLIDE_TRACE=<level> (process environment only):
  *   1  every step, each line flushed to the disk before the hardware access
  *      it names, so after a hard freeze the file's LAST line is the access
- *      that never completed;
+ *      that never completed. Level 1 adds FILE WRITES ONLY - no register,
+ *      config-space or FIFO access of its own;
  *   2  as 1, plus a bounded grFinish after each FIFO step of grSstWinOpen and
  *      each clear/swap, so the last "executed" line names a command the chips
- *      really ran (a FIFO write only queues it).
+ *      really ran (a FIFO write only queues it). ONLY inside grSstWinOpen
+ *      (from its start to "winopen: done"): grEnable/grDisable of AA, texture
+ *      buffer switches, LFB locks and the close are never synced. A per-chip
+ *      loop (aaCtrl, sliCtrl) is synced once, after the chip mask is back.
+ *      After the first sync that ends with the board still busy, no further
+ *      sync is made in the process (said in one line).
+ * FX_GLIDE_TRACE_CFG=1 (process environment only, with the trace on) adds
+ * hwcTraceCfg's dumps: 9 PCI config reads per chip (HWCEXT_PCI_OP escapes)
+ * after the SLI/AA escape and at every READ lock. Off by default - they are
+ * traffic of their own in exactly the windows the trace observes.
  * FX_GLIDE_TRACE_FILE=<path> picks the file (default HWC_TRACE_PATH). Off, it
  * costs one cached flag test. */
 extern int    hwcTraceLevel(void);
 extern FxBool hwcTraceOn(void);
+extern FxBool hwcTraceCfgOn(void);
 extern void   hwcTrace(const char *step, FxU32 reg, FxU32 val);
 extern void   hwcTraceCfg(hwcBoardInfo *bInfo, const char *why);
 

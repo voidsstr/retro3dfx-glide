@@ -4450,7 +4450,95 @@ hwcTraceSliAAReq(const hwcExtRequest_t *q)
   hwcTrace("SLI_AA_REQUEST: ExtEscape (kernel programs SLI/AA)", q->which, 0);
 }
 
+/* [retro3dfx SLIAA-GUARD] Give the display back: release exclusive mode - the
+ * kernel restores the desktop mode and forgets its exclusive owner (vcr-kmd:
+ * IOCTL_VCR_RESTORE_MODE, whose mode set also turns SLI/AA off, and clearing
+ * exclusive_pid turns 2D acceleration, the hardware pointer and D3D back on)
+ * - then undo DirectDraw's mode set (hwcResetVideo). The release tail of
+ * hwcRestoreVideo, shared with an open that fails AFTER HWCSETEXCLUSIVE.
+ * A release the kernel does not confirm returns FXFALSE with errorString set
+ * and, as upstream's close did, leaves DirectDraw's mode alone - unless
+ * resetAnyway: a failed open must not leave the app in a mode it never uses. */
+/* [retro3dfx SLIAA-GUARD] A refused open gives the display back INSIDE
+ * grSstWinOpen, milliseconds after its setVideoMode: two monitor re-syncs back
+ * to back, which no tool's pace gate can see (vcr-kmd/tools/vcr_pace.h wraps
+ * the whole call; .124's CRT is from 1998). So the refused mode is held until
+ * the pace floor - VCR_PACE_MIN_MS, 3 s - has passed since the mode set, then
+ * released. Reached only when an SLI/AA request is refused after the mode set;
+ * no proven open waits. */
+#define HWC_REFUSAL_HOLD_MS 3000UL
+static DWORD hwcModeSetTick;            /* GetTickCount() when setVideoMode returned */
+
+static FxBool
+hwcReleaseDisplay(hwcBoardInfo *bInfo, FxBool resetAnyway)
+{
+#define FN_NAME "hwcReleaseDisplay"
+  hwcExtRequest_t ctxReq;
+  hwcExtResult_t  ctxRes;
+  FxU32 retVal;
+  FxBool released;
+
+  ctxReq.which = HWCEXT_HWCRLSEXCLUSIVE;
+  ctxReq.optData.linearAddrReq.devNum = bInfo->boardNum;
+  /* an escape that fails writes nothing back: read that as "not released",
+   * never as whatever the stack held */
+  memset(&ctxRes, 0, sizeof(ctxRes));
+  GDBG_INFO(90, FN_NAME ":  ExtEscape:HWCEXT_HWCRLSEXCLUSIVE\n");
+
+  hwcTrace("release: HWCRLSEXCLUSIVE escape", bInfo->boardNum, 0);
+  retVal = ExtEscape((HDC) bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), sizeof(ctxReq), (LPSTR) &ctxReq, /**/
+                     sizeof(ctxRes), (LPSTR) &ctxRes);
+  hwcTrace("release: HWCRLSEXCLUSIVE returned retVal / resStatus", retVal, ctxRes.resStatus);
+  GDBG_INFO(80, "%s:  ctxRes.resStatus = %d\n", FN_NAME, ctxRes.resStatus);
+
+  released = (ctxRes.resStatus == 1) ? FXTRUE : FXFALSE;
+  if (!released) {
+    hwc_errncpy(errorString, "HWCEXT_HWCRLSEXCLUSIVE Failed");
+    if (!resetAnyway)
+      return FXFALSE;
+  }
+
+  /* reset video */
+  hwcTrace("release: hwcResetVideo", 0, 0);
+  hwcResetVideo(bInfo);
+  return released;
+#undef FN_NAME
+}
+
 #if defined(FX_GLIDE_NAPALM) && defined(HWC_MINIVDD_HACK)
+/* [retro3dfx SLIAA-GUARD] The SLI/AA request was refused - by Glide's check of
+ * the bytes about to be sent, or by the kernel's answer - AFTER the mode set,
+ * HWCSETEXCLUSIVE and the master's video registers. Fail the open the way a
+ * close ends: give the display back (hwcReleaseDisplay). Returning straight
+ * away left the kernel's exclusive owner set - vcr-kmd then keeps 2D
+ * acceleration, the hardware pointer and D3D off - and the CRT in a mode
+ * nobody uses, until the process exits: grSstWinOpen returns 0 on an
+ * hwcInitVideo failure without calling hwcRestoreVideo. No SLI/AA disable
+ * escape: nothing was enabled (Glide's own refusal sent nothing; vcr-kmd
+ * refuses before its first write). The refusal stays in errorString for the
+ * app's error callback. */
+static FxBool
+hwcFailOpenAfterExclusive(hwcBoardInfo *bInfo)
+{
+  char why[MAX_ERROR_SIZE];
+  const DWORD held = GetTickCount() - hwcModeSetTick;
+
+  hwc_errncpy(why, errorString);
+  hwcTrace("hwcInitVideo: open REFUSED after the mode set - giving the display back", 0, 0);
+  if (held < HWC_REFUSAL_HOLD_MS) {
+    hwcTrace("hwcInitVideo: holding the refused mode for the pace floor (reg=ms held val=ms to go)",
+             held, HWC_REFUSAL_HOLD_MS - held);
+    Sleep(HWC_REFUSAL_HOLD_MS - held);
+  }
+  if (!hwcReleaseDisplay(bInfo, FXTRUE)) {
+    hwcTrace("hwcInitVideo: the kernel did not confirm the release (DirectDraw reset anyway)",
+             0, 0);
+    hwcLogLine("SLI_AA_REQUEST REFUSED - and HWCRLSEXCLUSIVE was not confirmed\n");
+  }
+  hwc_errncpy(errorString, why);
+  return FXFALSE;
+}
+
 /* [retro3dfx SLIAA-GUARD] An SLI/AA request no kernel can program is refused
  * BEFORE it is sent, with the reason in the error string (grSstWinOpen hands
  * it to the app's error callback), the AA trace and RETRO_GLIDE_MAPLOG. The
@@ -4618,6 +4706,9 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
         return FXFALSE;
       }
     hwcTrace("hwcInitVideo: setVideoMode returned", refresh, 0);
+    /* [retro3dfx SLIAA-GUARD] a refusal below holds this mode for the pace
+     * floor before it gives the display back (hwcFailOpenAfterExclusive) */
+    hwcModeSetTick = GetTickCount();
 
 #if WINXP_ALT_TAB_FIX
     /* install our winproc. we only reach here if we are in FSEM. */
@@ -5174,7 +5265,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
       memset(&ctxRes, 0, sizeof(ctxRes));
       hwcTraceSliAAReq(&ctxReq);   /* [retro3dfx AA-TRACE] flushed before the escape */
       if (!hwcSliAaReqOk(&ctxReq)) /* [retro3dfx SLIAA-GUARD] the bytes about to go */
-        return FXFALSE;
+        return hwcFailOpenAfterExclusive(bInfo);
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                 sizeof(ctxReq), (LPSTR) &ctxReq,
                 sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -5202,14 +5293,15 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
        * on .124 (cfg 5, RETRO_GLIDE_MAPLOG), and what vcr-kmd's escape returns
        * (DrvEscape 1, VCR_HWC_OK), also when it only warns. vcr-kmd answers a
        * refusal - nothing written - with resStatus 0. Carrying on would drive
-       * chips the kernel never set up for SLI/AA. */
+       * chips the kernel never set up for SLI/AA. The open fails with the
+       * display given back (hwcFailOpenAfterExclusive). */
       if ((FxI32) retVal <= 0 || ctxRes.resStatus != 1) {
         sprintf(errorString, "%s: the kernel refused the SLI/AA request (ExtEscape %ld, "
                 "resStatus %ld)\n", FN_NAME, (long) retVal, (long) ctxRes.resStatus);
         hwcTrace("SLI_AA_REQUEST: REFUSED by the kernel - the open fails", retVal,
                  ctxRes.resStatus);
         hwcLogLine("SLI_AA_REQUEST REFUSED %s", errorString);
-        return FXFALSE;
+        return hwcFailOpenAfterExclusive(bInfo);
       }
 
       /* the w2k miniport doesn't copy this value to the slave chips */
@@ -5897,6 +5989,29 @@ hwcRestoreVideo(hwcBoardInfo *bInfo)
   if (!hwcIdleHardwareWithTimeout(bInfo)) {
     hwcTrace("close: NOT idle - register restore skipped, releasing exclusive", 0, 0);
     GDBG_INFO(80, FN_NAME ": hardware not idle - skipping register restore, releasing exclusive\n");
+#if defined(FX_GLIDE_NAPALM) && defined(HWC_EXT_INIT) && defined(HWC_MINIVDD_HACK)
+    /* [retro3dfx SLIAA-GUARD] ...and that skips the SLI/AA disable escape
+     * below too. Since the idle wait no longer resets the master of a
+     * multi-chip SLI/AA board, this is where a board still busy at close ends
+     * - cfg 5 (4-way SLI) and 2-chip SLI included. The escape is not sent to
+     * a board that did not go idle (the kernel would reprogram every chip of
+     * it); on vcr-kmd the release's mode restore turns SLI/AA off in the
+     * kernel instead (IOCTL_VCR_RESTORE_MODE -> VcrHwSetMode -> VcrSliOff), a
+     * kernel without that leaves it programmed until its next mode set. Said
+     * here - the trace and RETRO_GLIDE_MAPLOG - not left to be inferred. */
+    if (IS_NAPALM(bInfo->pciInfo.deviceID) &&
+        h5SliAaRequestNeeded(bInfo->pciInfo.numChips, bInfo->h3nwaySli,
+                             bInfo->h3pixelSample, bInfo->buffInfo.enable2ndbuffer)) {
+      hwcTrace("close: NOT idle - SLI/AA disable escape NOT sent; the kernel's mode restore must "
+               "turn SLI/AA off (reg=numChips val=pixelSample<<8|nwaySli)",
+               bInfo->pciInfo.numChips, (bInfo->h3pixelSample << 8) | bInfo->h3nwaySli);
+      hwcLogLine("close: board not idle - SLI/AA disable escape NOT sent (%lu chips, SLI %lu, "
+                 "%lu samples); vcr-kmd turns SLI/AA off at the mode restore, another kernel "
+                 "may leave it programmed\n",
+                 (unsigned long) bInfo->pciInfo.numChips, (unsigned long) bInfo->h3nwaySli,
+                 (unsigned long) bInfo->h3pixelSample);
+    }
+#endif
     goto hwcRestoreVideo_release;
   }
 
@@ -6199,42 +6314,18 @@ hwcRestoreVideo(hwcBoardInfo *bInfo)
 
 hwcRestoreVideo_release:
 #ifdef HWC_EXT_INIT
-  {
-  FxI32 status;
-
-  hwcExtRequest_t ctxReq;
-  hwcExtResult_t  ctxRes;
-
-  FxU32 retVal = FXTRUE;
-
-  ctxReq.which = HWCEXT_HWCRLSEXCLUSIVE;
-  ctxReq.optData.linearAddrReq.devNum = bInfo->boardNum;
-  GDBG_INFO(90, FN_NAME ":  ExtEscape:HWCEXT_HWCRLSEXCLUSIVE\n");
-
-  hwcTrace("close: HWCRLSEXCLUSIVE escape", bInfo->boardNum, 0);
-  retVal = ExtEscape((HDC) bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), sizeof(ctxReq), (LPSTR) &ctxReq, /**/
-                     sizeof(ctxRes), (LPSTR) &ctxRes);
-  hwcTrace("close: HWCRLSEXCLUSIVE returned retVal / resStatus", retVal, ctxRes.resStatus);
-
-   GDBG_INFO(80, "%s:  sizeof(ctxRes) = %d\n", FN_NAME, sizeof(ctxRes));
-   GDBG_INFO(80, "%s:  sizeof(ctxRes) = %d\n", FN_NAME, sizeof(ctxRes));
-   GDBG_INFO(80, "%s:  &ctxRes = 0x%x\n", FN_NAME, &ctxRes);
-
-   status = ctxRes.resStatus;
-
-   GDBG_INFO(80, "%s:  ctxRes.resStatus = %d\n", FN_NAME, status);
-
-    if (ctxRes.resStatus != 1) {
-      hwc_errncpy(errorString, "HWCEXT_HWCRLSEXCLUSIVE Failed");
-      return FXFALSE;
-    }
-    
-  }
-#endif /* HWC_EXT_INIT */
-
+  /* [retro3dfx SLIAA-GUARD] the release tail, shared with an open refused
+   * after HWCSETEXCLUSIVE: HWCRLSEXCLUSIVE, then hwcResetVideo - and, as
+   * before, a release the kernel does not confirm fails the close with the
+   * DirectDraw mode left alone */
+  hwcTrace("close: release exclusive + reset video", bInfo->boardNum, 0);
+  if (!hwcReleaseDisplay(bInfo, FXFALSE))
+    return FXFALSE;
+#else
   /* reset video */
   hwcTrace("close: hwcResetVideo", 0, 0);
   hwcResetVideo(bInfo);
+#endif /* HWC_EXT_INIT */
   hwcTrace("close: hwcRestoreVideo done", 0, 0);
 
   return FXTRUE;
@@ -6462,6 +6553,24 @@ hwcTraceOn(void)
   return (hwcTraceLevel() > 0) ? FXTRUE : FXFALSE;
 }
 
+/* FX_GLIDE_TRACE_CFG=1 (process environment only, read once): hwcTraceCfg's
+ * config-space dumps, on top of a trace that is on. They are HWCEXT_PCI_OP
+ * escapes - 9 per chip, 36 on the V5 6000 - made right after the SLI/AA
+ * escape and inside every READ lock after the SLI read toggle: real traffic in
+ * the windows being diagnosed. So a level-1 trace adds file writes only, and
+ * the dumps are asked for separately. */
+static int hwcTraceCfgState = -1;
+
+FxBool
+hwcTraceCfgOn(void)
+{
+  if (hwcTraceCfgState < 0) {
+    const char *e = getenv("FX_GLIDE_TRACE_CFG");
+    hwcTraceCfgState = (e && *e && atoi(e) > 0) ? 1 : 0;
+  }
+  return (hwcTraceCfgState && hwcTraceOn()) ? FXTRUE : FXFALSE;
+}
+
 /* the trace file, opened on first use; NULL (and the trace off) when it
  * cannot be - which is reported, once */
 static FILE *
@@ -6526,7 +6635,8 @@ hwcTrace(const char *step, FxU32 reg, FxU32 val)
  * numChips: under SSTH3_SLI_AA_CONFIGURATION=1 Glide drives one chip while
  * the kernel may have set up all four). Config cycles only - no memory BAR is
  * touched - and each read is announced before it is issued. reg = chip << 16
- * | config offset. */
+ * | config offset. Only with FX_GLIDE_TRACE_CFG=1 (hwcTraceCfgOn): a trace
+ * without it says once that the dumps are off, and reads nothing. */
 void
 hwcTraceCfg(hwcBoardInfo *bInfo, const char *why)
 {
@@ -6541,11 +6651,19 @@ hwcTraceCfg(hwcBoardInfo *bInfo, const char *why)
     { offsetof(SstPCIConfigRegs, cfgAALfbCtrl),             "cfgAALfbCtrl" },
     { offsetof(SstPCIConfigRegs, cfgSliAAMisc),             "cfgSliAAMisc" },
   };
+  static int saidOff;
   char step[96];
   FxU32 chip, i, n, v;
 
   if (!hwcTraceOn() || !bInfo)
     return;
+  if (!hwcTraceCfgOn()) {
+    if (!saidOff) {
+      saidOff = 1;
+      hwcTrace("cfg dumps OFF - no config reads (FX_GLIDE_TRACE_CFG=1 turns them on)", 0, 0);
+    }
+    return;
+  }
   n = bInfo->pciInfo.realNumChips;
   if (n < 1 || n > 4)
     n = bInfo->pciInfo.numChips;

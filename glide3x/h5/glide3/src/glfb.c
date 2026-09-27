@@ -1878,8 +1878,11 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
           hwcTrace("lfb lock: lfbPtr - rawLfb / strideInBytes",
                    (FxU32) ((unsigned long) info->lfbPtr - (unsigned long) gc->rawLfb),
                    info->strideInBytes);
-          /* the SLI/AA read controls as they stand for this read */
-          hwcTraceCfg(gc->bInfo, "lfb read lock");
+          /* the SLI/AA read controls as they stand for this read - config
+           * offsets 0x80-0xAC exist on Napalm only (this DLL also drives
+           * Banshee/Voodoo3), and the reads are FX_GLIDE_TRACE_CFG=1's */
+          if (IS_NAPALM(gc->bInfo->pciInfo.deviceID))
+            hwcTraceCfg(gc->bInfo, "lfb read lock");
         }
 #endif
 
