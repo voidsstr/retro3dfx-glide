@@ -975,6 +975,29 @@ void hwcSLIReadDisable(hwcBoardInfo *bInfo)
 #endif
 }
 
+/* [retro3dfx AA-TRACE] The step trace (FX_GLIDE_TRACE) is a minihwc/Windows
+ * facility, but the shared Glide code (gsst.c, glfb.c) calls it
+ * unconditionally: the DRI build links these no-ops instead. */
+int hwcTraceLevel(void)
+{
+  return 0;
+}
+
+FxBool hwcTraceOn(void)
+{
+  return FXFALSE;
+}
+
+void hwcTrace(const char *step, FxU32 reg, FxU32 val)
+{
+  (void) step; (void) reg; (void) val;
+}
+
+void hwcTraceCfg(hwcBoardInfo *bInfo, const char *why)
+{
+  (void) bInfo; (void) why;
+}
+
 void grDRIImportFifo(int fifoPtr, int fifoRead)
 {
   _grImportFifo(fifoPtr, fifoRead);

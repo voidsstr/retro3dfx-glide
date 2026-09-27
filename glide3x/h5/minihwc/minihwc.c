@@ -2718,23 +2718,38 @@ hwcWaitIdleBounded(hwcBoardInfo *bInfo)
 #endif
 
   while (streak < 3) {
+    /* [retro3dfx AA-TRACE] only the first pass is traced: it is the first
+     * read of each chip's status after the SLI/AA setup, and the later
+     * passes repeat the same accesses */
+    if (polls == 0)
+      hwcTrace("idle: io load status chip0", 0, 0);
     HWC_IO_LOAD(bInfo->regInfo, status, status);
     for(i = 1; i < bInfo->pciInfo.numChips; i++) {
+      if (polls == 0)
+        hwcTrace("idle: SLAVE io load status (reg=chip)", i, status);
       HWC_IO_LOAD_SLAVE(i, bInfo->regInfo, status, statusSlave);
       status |= statusSlave;
     }
+    if (polls == 0)
+      hwcTrace("idle: first pass status (or of all chips)", 0, status);
     /* Make sure we see an idle 3 times in a row from all chips. */
     if (status & SST_BUSY)
       streak = 0;
     else
       streak++;
-    if (++polls >= HWC_IDLE_WAIT_POLLS)
+    if (++polls >= HWC_IDLE_WAIT_POLLS) {
+      hwcTrace("idle: NOT idle - poll bound hit (reg=polls val=status)", polls, status);
       return FXFALSE;
+    }
 #ifdef _WIN32
-    if ((polls & 0x3ff) == 0 && (GetTickCount() - t0) > HWC_IDLE_WAIT_MS)
+    if ((polls & 0x3ff) == 0 && (GetTickCount() - t0) > HWC_IDLE_WAIT_MS) {
+      hwcTrace("idle: NOT idle - time bound hit (reg=polls val=status)", polls, status);
       return FXFALSE;
+    }
 #endif
   }
+  if (hwcTraceOn())
+    hwcTrace("idle: idle (reg=polls)", polls, status);
   return FXTRUE;
 }
 
@@ -2746,11 +2761,18 @@ FxBool hwcIdleHardwareWithTimeout(hwcBoardInfo *bInfo)
     return FXTRUE;
 
   GDBG_INFO(80,"Hardware timeout on idle, resetting (master) once...\n");
+  /* [retro3dfx AA-TRACE] the reset branch: on a board whose slaves snoop the
+   * master's init registers this reset may reach them too */
+  hwcTrace("idle: RESET master - io load miscInit0 (numChips)", bInfo->pciInfo.numChips, 0);
   /* Reset FBI, 2D, and command streams. */
   HWC_IO_LOAD(bInfo->regInfo, miscInit0, miscInit0);
   /* Also be sure to make sure miscInit1's addressing is correct on Napalm */
+  hwcTrace("idle: RESET io store miscInit0 GRX|2D reset (reg=old)", miscInit0,
+           (miscInit0 & ~BIT(30)) | SST_GRX_RESET | SST_2D_RESET);
   HWC_IO_STORE(bInfo->regInfo, miscInit0, (miscInit0 & ~BIT(30)) | SST_GRX_RESET | SST_2D_RESET);
   HWC_IO_LOAD(bInfo->regInfo, miscInit1, miscInit1);
+  hwcTrace("idle: RESET io store miscInit1 CMDSTREAM reset (reg=old)", miscInit1,
+           miscInit1 | SST_CMDSTREAM_RESET);
   HWC_IO_STORE(bInfo->regInfo, miscInit1, miscInit1 | SST_CMDSTREAM_RESET);
 
   /* Give it a little time to propagate */
@@ -2758,6 +2780,7 @@ FxBool hwcIdleHardwareWithTimeout(hwcBoardInfo *bInfo)
     HWC_IO_LOAD(bInfo->regInfo, status, status);
   }
   /* Let hardware out of reset */
+  hwcTrace("idle: RESET release - io store miscInit1, miscInit0", miscInit1, miscInit0);
   HWC_IO_STORE(bInfo->regInfo, miscInit1, miscInit1);
   HWC_IO_STORE(bInfo->regInfo, miscInit0, miscInit0);
 
@@ -2767,6 +2790,7 @@ FxBool hwcIdleHardwareWithTimeout(hwcBoardInfo *bInfo)
   }
 
   /* And make sure it's really idle - once, bounded, then report. */
+  hwcTrace("idle: RESET done - bounded re-check", 0, status);
   return hwcWaitIdleBounded(bInfo);
 }
             
@@ -2796,13 +2820,17 @@ hwcInitFifo(hwcBoardInfo *bInfo, FxBool enableHoleCounting)
     return FXFALSE;
   }
 
+  hwcTrace("hwcInitFifo: idle wait, all chips", bInfo->pciInfo.numChips, 0);
   if (!hwcIdleHardwareWithTimeout(bInfo)) {
     /* [retro3dfx] fail the open cleanly rather than program a busy board */
+    hwcTrace("hwcInitFifo: NOT idle - open fails", 0, 0);
     sprintf(errorString, "%s:  hardware did not go idle (after one reset)\n", FN_NAME);
     return FXFALSE;
   }
 
   /* disable the CMD fifo */
+  hwcTrace("hwcInitFifo: cagp store cmdFifo0.baseSize = 0 (fifo off)",
+           offsetof(SstCRegs, cmdFifo0.baseSize), 0);
   HWC_CAGP_STORE(bInfo->regInfo, cmdFifo0.baseSize, 0);
 
 #if 0
@@ -2815,6 +2843,8 @@ hwcInitFifo(hwcBoardInfo *bInfo, FxBool enableHoleCounting)
   }
 #endif
 
+  hwcTrace("hwcInitFifo: cagp stores base/readPtr/aMin/aMax/depth/holes/thresh (fifoStart)",
+           bInfo->fifoInfo.fifoStart, bInfo->fifoInfo.fifoLength);
   HWC_CAGP_STORE(bInfo->regInfo, cmdFifo0.baseAddrL,
     bInfo->fifoInfo.fifoStart>>12);
   HWC_CAGP_STORE(bInfo->regInfo, cmdFifo0.readPtrL, bInfo->fifoInfo.fifoStart);
@@ -2838,6 +2868,8 @@ hwcInitFifo(hwcBoardInfo *bInfo, FxBool enableHoleCounting)
     return FXTRUE;
   }
 
+  hwcTrace("hwcInitFifo: cagp store cmdFifo0.baseSize (fifo ON)",
+           offsetof(SstCRegs, cmdFifo0.baseSize), (bInfo->fifoInfo.fifoLength >> 12) - 1);
   HWC_CAGP_STORE(bInfo->regInfo, cmdFifo0.baseSize, (((bInfo->fifoInfo.fifoLength >> 12) - 1) | 
                                                      SST_EN_CMDFIFO |
                                                      (enableHoleCounting ? 0 : SST_CMDFIFO_DISABLE_HOLES) |
@@ -4372,6 +4404,35 @@ hwcExecuteStatusWinFifo(hwcBoardInfo*     bInfo,
 
 #endif /* HWC_ACCESS_GDX */
 
+#ifdef HWC_EXT_INIT
+/* [retro3dfx AA-TRACE] The SLI/AA request exactly as it is about to go to the
+ * kernel, flushed to the trace file before the escape: the kernel programs
+ * every chip in that escape, so these are the last lines Glide can write if
+ * the escape itself (or what it leaves) freezes the box. A helper so that the
+ * escape stays next to the request it sends. */
+static void
+hwcTraceSliAAReq(const hwcExtRequest_t *q)
+{
+  if (!hwcTraceOn())
+    return;
+  hwcTrace("SLI_AA_REQUEST: chips / sliEn",
+           q->optData.sliAAReq.ChipInfo.dwChips, q->optData.sliAAReq.ChipInfo.dwsliEn);
+  hwcTrace("SLI_AA_REQUEST: aaEn / aaSampleHigh",
+           q->optData.sliAAReq.ChipInfo.dwaaEn, q->optData.sliAAReq.ChipInfo.dwaaSampleHigh);
+  hwcTrace("SLI_AA_REQUEST: analog / nlines",
+           q->optData.sliAAReq.ChipInfo.dwsliAaAnalog, q->optData.sliAAReq.ChipInfo.dwsli_nlines);
+  hwcTrace("SLI_AA_REQUEST: bpp / tileMark",
+           q->optData.sliAAReq.MemInfo.dwBpp, q->optData.sliAAReq.MemInfo.dwTileMark);
+  hwcTrace("SLI_AA_REQUEST: secColor / secDepthBegin",
+           q->optData.sliAAReq.MemInfo.dwaaSecondaryColorBufBegin,
+           q->optData.sliAAReq.MemInfo.dwaaSecondaryDepthBufBegin);
+  hwcTrace("SLI_AA_REQUEST: secDepthEnd / totalMem",
+           q->optData.sliAAReq.MemInfo.dwaaSecondaryDepthBufEnd,
+           q->optData.sliAAReq.MemInfo.dwTotalMemory);
+  hwcTrace("SLI_AA_REQUEST: ExtEscape (kernel programs SLI/AA)", q->which, 0);
+}
+#endif /* HWC_EXT_INIT */
+
 FxBool
 hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
              FxU32 pixFmt, FxBool overlay)
@@ -4402,6 +4463,11 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   hwcExtResult_t  ctxRes;
 #endif
   FxI32 overlaymode;
+  
+  /* [retro3dfx AA-TRACE] what this open asks of the board */
+  hwcTrace("hwcInitVideo: enter (reg=xRes<<16|yRes val=pixelSample<<16|nwaySli<<8|numChips)",
+           (bInfo->vidInfo.xRes << 16) | bInfo->vidInfo.yRes,
+           (bInfo->h3pixelSample << 16) | (bInfo->h3nwaySli << 8) | bInfo->pciInfo.numChips);
   
   {
     FxU32 refresh;
@@ -4450,11 +4516,16 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
         return FXFALSE;
       }
 #elif defined(HWC_EXT_INIT)
+    /* [retro3dfx AA-TRACE] the DirectDraw mode set: the monitor re-syncs here */
+    hwcTrace("hwcInitVideo: setVideoMode (reg=refresh val=xRes<<16|yRes)", refresh,
+             (bInfo->vidInfo.xRes << 16) | bInfo->vidInfo.yRes);
     if ( !setVideoMode( bInfo, refresh ) )
       {
+        hwcTrace("hwcInitVideo: setVideoMode FAILED", refresh, 0);
         GDBG_INFO(80, "%s:  setVideoMode() failed!\n", FN_NAME);
         return FXFALSE;
       }
+    hwcTrace("hwcInitVideo: setVideoMode returned", refresh, 0);
 
 #if WINXP_ALT_TAB_FIX
     /* install our winproc. we only reach here if we are in FSEM. */
@@ -4497,10 +4568,12 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   ctxReq.optData.linearAddrReq.devNum = bInfo->boardNum;
   GDBG_INFO(80, FN_NAME ":  ExtEscape:HWCEXT_HWCSETEXCLUSIVE\n");
   
+  hwcTrace("hwcInitVideo: HWCSETEXCLUSIVE escape", bInfo->boardNum, 0);
   ExtEscape((HDC) bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), sizeof(ctxReq), (LPSTR) &ctxReq, /**/
             sizeof(ctxRes), (LPSTR) &ctxRes);
   
   status = ctxRes.resStatus;
+  hwcTrace("hwcInitVideo: HWCSETEXCLUSIVE returned (val=resStatus)", 0, status);
   
   if (status != 1) {
     hwc_errncpy(errorString,"HWCEXT_HWCSETEXCLUSIVE Failed");
@@ -4549,6 +4622,10 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
          return FXFALSE;        
    }
 
+   /* [retro3dfx AA-TRACE] coarse brackets over the master's video
+    * registers (~40 stores, snooped by the slaves): which group a freeze
+    * falls in, not each store */
+   hwcTrace("video regs: master overlay / pixel threshold stores (reg=bpp)", bpp, pixFmt);
    HWC_IO_STORE(bInfo->regInfo, vidOverlayDudxOffsetSrcWidth,
                 ((bInfo->vidInfo.xRes << pixelShift) << 19));
 
@@ -4578,6 +4655,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
          ctxReq.which = HWCEXT_VIDTIMING;
          ctxReq.optData.vidTimingReq.vidTiming = (void *) vidTiming;
          GDBG_INFO(80, FN_NAME ":  ExtEscape:HWCEXT_VIDTIMING\n");
+         hwcTrace("video regs: HWCEXT_VIDTIMING escape", 0, 0);
          ExtEscape((HDC) bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), sizeof(ctxReq), (LPSTR) &ctxReq, /**/
          sizeof(ctxRes), (LPSTR) &ctxRes);
       }
@@ -4813,6 +4891,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
 
   } 
 
+  hwcTrace("video regs: io store vidProcCfg", offsetof(SstIORegs, vidProcCfg), vidProcCfg);
   HWC_IO_STORE(bInfo->regInfo, vidProcCfg, vidProcCfg);
 
   GDBG_INFO(80, FN_NAME ":  Video Overlay Info:\n\
@@ -4825,6 +4904,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
             bInfo->vidInfo.yRes, bInfo->vidInfo.yRes);
   
   /* Get miscInit0 for y-sub  */
+  hwcTrace("video regs: miscInit0 y-origin, lfbMemoryConfig", 0, 0);
   HWC_IO_LOAD(bInfo->regInfo, miscInit0, miscInit0);
 
   /* Clear out relavent bits */
@@ -4885,6 +4965,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     }
 
     if (pllVal) {
+      hwcTrace("video regs: H3_MEM_CLOCK pllCtrl1/pllCtrl2 (reg=MHz)", mHz, pllVal);
       HWC_IO_STORE(bInfo->regInfo, pllCtrl1, pllVal);
       HWC_IO_STORE(bInfo->regInfo, pllCtrl2, pllVal);
       GDBG_PRINTF("%s:  Setting memory clock to %d MHz\n", FN_NAME,
@@ -4894,6 +4975,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   }
 
   /* Set up dramInit1 for triple or double buffering */
+  hwcTrace("video regs: dramInit1, vidMaxRGBDelta, vidDesktopOverlayStride", 0, 0);
   HWC_IO_LOAD(bInfo->regInfo, dramInit1, dramInit1);
   if (bInfo->vidInfo.tripleBuffering)
     dramInit1 |= SST_TRIPLE_BUFFER_EN;
@@ -4907,6 +4989,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   HWC_IO_STORE( bInfo->regInfo, vidDesktopOverlayStride,
                 ( bInfo->buffInfo.bufStrideInTiles << 16 ) |
                   bInfo->buffInfo.bufStrideInTiles );
+  hwcTrace("video regs: master programmed", 0, 0);
 
   /* initialize pci registers */
 #ifdef FX_GLIDE_NAPALM
@@ -4923,6 +5006,25 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   }  
 #endif
 #ifdef HWC_EXT_INIT
+
+  /* [retro3dfx AA-TRACE] the inputs of the SLI/AA decision below: the
+   * request is keyed on pciInfo.numChips, the buffers on Glide's own
+   * chipCount, and under SSTH3_SLI_AA_CONFIGURATION=1 those differ */
+  if (hwcTraceOn()) {
+    FxU32 n = bInfo->buffInfo.nColBuffers;
+    hwcTrace("sliaa inputs: pixelSample / nwaySli", bInfo->h3pixelSample, bInfo->h3nwaySli);
+    hwcTrace("sliaa inputs: numChips / realNumChips", bInfo->pciInfo.numChips,
+             bInfo->pciInfo.realNumChips);
+    hwcTrace("sliaa inputs: enable2ndbuffer / analogSli", bInfo->buffInfo.enable2ndbuffer,
+             bInfo->h3analogSli);
+    hwcTrace("sliaa inputs: sliBandHeight / h3Mem MB", bInfo->h3sliBandHeight, bInfo->h3Mem);
+    hwcTrace("sliaa inputs: colBuffStart0[0] / colBuffStart1[0]",
+             bInfo->buffInfo.colBuffStart0[0], bInfo->buffInfo.colBuffStart1[0]);
+    hwcTrace("sliaa inputs: aux lfbBuffAddr0 / lfbBuffAddr0End",
+             bInfo->buffInfo.lfbBuffAddr0[n], bInfo->buffInfo.lfbBuffAddr0End[n]);
+    hwcTrace("sliaa inputs: auxBuffStart0 / auxBuffStart1",
+             bInfo->buffInfo.auxBuffStart0, bInfo->buffInfo.auxBuffStart1);
+  }
 
 #ifdef HWC_MINIVDD_HACK
   /*
@@ -4978,6 +5080,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
       /* [retro3dfx H5] retVal was initialised to FXTRUE and never assigned, so
          a refused SLI/AA setup logged as success. Record what came back. */
       memset(&ctxRes, 0, sizeof(ctxRes));
+      hwcTraceSliAAReq(&ctxReq);   /* [retro3dfx AA-TRACE] flushed before the escape */
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                 sizeof(ctxReq), (LPSTR) &ctxReq,
                 sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -4996,9 +5099,15 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
                  (unsigned long) ctxReq.optData.sliAAReq.ChipInfo.dwsliAaAnalog,
                  (unsigned long) ctxReq.optData.sliAAReq.ChipInfo.dwaaSampleHigh,
                  (unsigned long) ctxReq.optData.sliAAReq.MemInfo.dwBpp);
+      hwcTrace("SLI_AA_REQUEST: returned retVal / resStatus", retVal, ctxRes.resStatus);
+      /* what the kernel actually left in config space, before Glide's own
+       * register writes that follow */
+      hwcTraceCfg(bInfo, "after SLI_AA_REQUEST");
 
       /* the w2k miniport doesn't copy this value to the slave chips */
       /* so for now re-write it here */
+      hwcTrace("io store vidScreenSize (master, snooped)", offsetof(SstIORegs, vidScreenSize),
+               vidScreenSize);
       HWC_IO_STORE(bInfo->regInfo, vidScreenSize, vidScreenSize);
     }
      else
@@ -5055,10 +5164,16 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     }
 
     /* The minivdd screws with lfbMemoryConfig, so we have to fix it. */
+    hwcTrace("io store lfbMemoryConfig (master)", offsetof(SstIORegs, lfbMemoryConfig),
+             lfbMemoryConfig);
     HWC_IO_STORE(bInfo->regInfo, lfbMemoryConfig, lfbMemoryConfig);
+    hwcTrace("io store lfbMemoryConfig = RAW_LFB_WRITE_CONTROL (master)",
+             offsetof(SstIORegs, lfbMemoryConfig), SST_RAW_LFB_WRITE_CONTROL);
     HWC_IO_STORE(bInfo->regInfo, lfbMemoryConfig, SST_RAW_LFB_WRITE_CONTROL);
 
     /* This will automagically get broadcast to all chips. */
+    hwcTrace("io store vidMaxRGBDelta (master, snooped)", offsetof(SstIORegs, vidMaxRGBDelta),
+             bpp == 15 ? 0x101010 : 0x100810);
     HWC_IO_STORE(bInfo->regInfo, vidMaxRGBDelta, bpp == 15 ? 0x101010 : 0x100810);
   }
    else
@@ -5097,6 +5212,9 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
         //SST_SLI_LFB_DISPATCH_WRITE_ENABLE |
         //SST_SLI_LFB_READ_ENABLE;
 
+      hwcTrace("pci_op write (reg=chip<<16|cfg offset)",
+               (function_number << 16) | ctxReq.optData.pciOpReq.Offset,
+               ctxReq.optData.pciOpReq.Value);
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                          sizeof(ctxReq), (LPSTR) &ctxReq,
                          sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -5131,6 +5249,9 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
       if (bInfo->h3pixelSample == 4)
         ctxReq.optData.pciOpReq.Value |= SST_AA_LFB_RD_DIVIDE_BY_FOUR;
 
+      hwcTrace("pci_op write (reg=chip<<16|cfg offset)",
+               (function_number << 16) | ctxReq.optData.pciOpReq.Offset,
+               ctxReq.optData.pciOpReq.Value);
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                          sizeof(ctxReq), (LPSTR) &ctxReq,
                          sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -5148,6 +5269,9 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
         = ( ((bInfo->buffInfo.lfbBuffAddr0[bInfo->buffInfo.nColBuffers] >> 12) << SST_AA_DEPTH_BUFFER_APERTURE_BEGIN_SHIFT) |
             ((bInfo->buffInfo.lfbBuffAddr0End[bInfo->buffInfo.nColBuffers] >> 12)   << SST_AA_DEPTH_BUFFER_APERTURE_END_SHIFT));
 
+      hwcTrace("pci_op write (reg=chip<<16|cfg offset)",
+               (function_number << 16) | ctxReq.optData.pciOpReq.Offset,
+               ctxReq.optData.pciOpReq.Value);
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                          sizeof(ctxReq), (LPSTR) &ctxReq,
                          sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -5163,6 +5287,9 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
           SST_CFG_ENHANCED_VIDEO_EN | SST_CFG_VIDEO_LOCALMUX_SEL |
           SST_CFG_DIVIDE_VIDEO_BY_2;
 
+        hwcTrace("pci_op write (reg=chip<<16|cfg offset)",
+                 (function_number << 16) | ctxReq.optData.pciOpReq.Offset,
+                 ctxReq.optData.pciOpReq.Value);
         retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                            sizeof(ctxReq), (LPSTR) &ctxReq,
                            sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -5175,6 +5302,9 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
 
         ctxReq.optData.pciOpReq.Value = 0;
 
+        hwcTrace("pci_op write (reg=chip<<16|cfg offset)",
+                 (function_number << 16) | ctxReq.optData.pciOpReq.Offset,
+                 ctxReq.optData.pciOpReq.Value);
         retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                            sizeof(ctxReq), (LPSTR) &ctxReq,
                            sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -5187,6 +5317,9 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
 
         ctxReq.optData.pciOpReq.Value = 0; //SST_CFG_SLI_COMPAREMASK_AAFIFO;
 
+        hwcTrace("pci_op write (reg=chip<<16|cfg offset)",
+                 (function_number << 16) | ctxReq.optData.pciOpReq.Offset,
+                 ctxReq.optData.pciOpReq.Value);
         retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                            sizeof(ctxReq), (LPSTR) &ctxReq,
                            sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -5214,19 +5347,34 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
 
     for(chipNum = 0; chipNum < bInfo->pciInfo.numChips; chipNum++) {
       /* Load */
+      /* [retro3dfx AA-TRACE] reg = chipNum: these are direct MMIO accesses,
+       * to each SLAVE's own register BAR for chipNum > 0 */
       if(chipNum == 0) {
+        hwcTrace("pig: io store lfbMemoryConfig = UPDATE_CONTROL", chipNum, SST_RAW_LFB_UPDATE_CONTROL);
         HWC_IO_STORE(bInfo->regInfo, lfbMemoryConfig, SST_RAW_LFB_UPDATE_CONTROL);
+        hwcTrace("pig: io load lfbMemoryConfig (tile ctrl)", chipNum, 0);
         HWC_IO_LOAD(bInfo->regInfo, lfbMemoryConfig, locLFBMemCfg);
+        hwcTrace("pig: io store lfbMemoryConfig = UPDATE|READ_CONTROL", chipNum,
+                 SST_RAW_LFB_UPDATE_CONTROL|SST_RAW_LFB_READ_CONTROL);
         HWC_IO_STORE(bInfo->regInfo, lfbMemoryConfig, SST_RAW_LFB_UPDATE_CONTROL|SST_RAW_LFB_READ_CONTROL);
+        hwcTrace("pig: io load lfbMemoryConfig (tile compare)", chipNum, 0);
         HWC_IO_LOAD(bInfo->regInfo, lfbMemoryConfig, lfbTileCompare);
+        hwcTrace("pig: io store lfbMemoryConfig = UPDATE_CONTROL", chipNum, SST_RAW_LFB_UPDATE_CONTROL);
         HWC_IO_STORE(bInfo->regInfo, lfbMemoryConfig, SST_RAW_LFB_UPDATE_CONTROL);
       } else {
+        hwcTrace("pig: SLAVE io store lfbMemoryConfig = UPDATE_CONTROL", chipNum, SST_RAW_LFB_UPDATE_CONTROL);
         HWC_IO_STORE_SLAVE(chipNum, bInfo->regInfo, lfbMemoryConfig, SST_RAW_LFB_UPDATE_CONTROL);
+        hwcTrace("pig: SLAVE io load lfbMemoryConfig (tile ctrl)", chipNum, 0);
         HWC_IO_LOAD_SLAVE(chipNum, bInfo->regInfo, lfbMemoryConfig, locLFBMemCfg);
+        hwcTrace("pig: SLAVE io store lfbMemoryConfig = UPDATE|READ_CONTROL", chipNum,
+                 SST_RAW_LFB_UPDATE_CONTROL|SST_RAW_LFB_READ_CONTROL);
         HWC_IO_STORE_SLAVE(chipNum, bInfo->regInfo, lfbMemoryConfig, SST_RAW_LFB_UPDATE_CONTROL|SST_RAW_LFB_READ_CONTROL);
+        hwcTrace("pig: SLAVE io load lfbMemoryConfig (tile compare)", chipNum, 0);
         HWC_IO_LOAD_SLAVE(chipNum, bInfo->regInfo, lfbMemoryConfig, lfbTileCompare);
+        hwcTrace("pig: SLAVE io store lfbMemoryConfig = UPDATE_CONTROL", chipNum, SST_RAW_LFB_UPDATE_CONTROL);
         HWC_IO_STORE_SLAVE(chipNum, bInfo->regInfo, lfbMemoryConfig, SST_RAW_LFB_UPDATE_CONTROL);        
       }
+      hwcTrace("pig: loaded tile ctrl / tile compare", locLFBMemCfg, lfbTileCompare);
 
       /* pull the tile aperture begin page bits out and shift them up by
         12 since they represent the 4K-aligned page */
@@ -5246,11 +5394,14 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
       /*
         NB:  Some lazy bugger didn't check the return value!
         */
+      hwcTrace("pig: pci_op read (reg=chip<<16|cfg offset)",
+               (chipNum << 16) | ctxReq.optData.pciOpReq.Offset, 0);
       ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                         sizeof(ctxReq), (LPSTR) &ctxReq,
                         sizeof(ctxRes), (LPSTR) &ctxRes);
 
       cfgAALfbCtrl = ctxRes.optData.pciOpRes.Value;
+      hwcTrace("pig: cfgAALfbCtrl =", chipNum, cfgAALfbCtrl);
 
       /* Grab cfgAADepthBufferAperture Register */
       /* All these are the same for each config cycle */
@@ -5264,11 +5415,14 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
       /*
         NB:  Some lazy bugger didn't check the return value!
         */
+      hwcTrace("pig: pci_op read (reg=chip<<16|cfg offset)",
+               (chipNum << 16) | ctxReq.optData.pciOpReq.Offset, 0);
       ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                         sizeof(ctxReq), (LPSTR) &ctxReq,
                         sizeof(ctxRes), (LPSTR) &ctxRes);
 
       cfgDepthBufferAperture = ctxRes.optData.pciOpRes.Value;
+      hwcTrace("pig: cfgAADepthBufferAperture =", chipNum, cfgDepthBufferAperture);
 
       /* Clear bits [31:26] and bits [3:0] */
       aaMark = cfgAALfbCtrl & ~(0xfc00000f);
@@ -5598,9 +5752,11 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   FxU32 pciInit0, thresh;
     thresh = atoi(GETENV("SST_PCI_LOWTHRESH"));
     if(thresh > 15) thresh = 15;
+    hwcTrace("hwcInitVideo: SST_PCI_LOWTHRESH io load pciInit0", thresh, 0);
     HWC_IO_LOAD(bInfo->regInfo, pciInit0, pciInit0);
     pciInit0 &= ~SST_PCI_LOWTHRESH;        
     pciInit0 |= thresh << SST_PCI_LOWTHRESH_SHIFT;
+    hwcTrace("hwcInitVideo: SST_PCI_LOWTHRESH io store pciInit0", thresh, pciInit0);
     HWC_IO_STORE(bInfo->regInfo, pciInit0, pciInit0);
   }
 
@@ -5608,6 +5764,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   HWC_IO_STORE(bInfo->regInfo, vidProcCfg, vidProcCfg | SST_VIDEO_PROCESSOR_EN);
 #endif
 
+  hwcTrace("hwcInitVideo: done", 0, 0);
   return FXTRUE;
 
 #undef FN_NAME
@@ -5622,7 +5779,9 @@ hwcRestoreVideo(hwcBoardInfo *bInfo)
    * (register writes and the SLI/AA teardown escape both drive a stuck chip,
    * and the escape reprograms it from the kernel) - but ALWAYS release
    * exclusive mode and restore the desktop below. */
+  hwcTrace("close: hwcRestoreVideo - idle wait, all chips", bInfo->pciInfo.numChips, 0);
   if (!hwcIdleHardwareWithTimeout(bInfo)) {
+    hwcTrace("close: NOT idle - register restore skipped, releasing exclusive", 0, 0);
     GDBG_INFO(80, FN_NAME ": hardware not idle - skipping register restore, releasing exclusive\n");
     goto hwcRestoreVideo_release;
   }
@@ -5669,10 +5828,17 @@ hwcRestoreVideo(hwcBoardInfo *bInfo)
       ctxReq.optData.sliAAReq.ChipInfo.dwaaSampleHigh     = 0 ;
 
       GDBG_INFO(80, FN_NAME ": HWC_MINIVDD_HACK: ExEscape:HWCEXT_SLI_AA_REQUEST\n");
+      /* [retro3dfx AA-TRACE] the close-time SLI/AA disable: the kernel
+       * reprograms every chip here too */
+      memset(&ctxRes, 0, sizeof(ctxRes));
+      hwcTrace("close: SLI_AA_REQUEST disable - ExtEscape (reg=chips)",
+               ctxReq.optData.sliAAReq.ChipInfo.dwChips, 0);
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                          sizeof(ctxReq), (LPSTR) &ctxReq,
                          sizeof(ctxRes), (LPSTR) &ctxRes);
       GDBG_INFO(80, FN_NAME ":  ExEscape retVal=%x\n", retVal);
+      hwcTrace("close: SLI_AA_REQUEST disable returned retVal / resStatus", retVal,
+               ctxRes.resStatus);
 
     }
      else
@@ -5931,8 +6097,10 @@ hwcRestoreVideo_release:
   ctxReq.optData.linearAddrReq.devNum = bInfo->boardNum;
   GDBG_INFO(90, FN_NAME ":  ExtEscape:HWCEXT_HWCRLSEXCLUSIVE\n");
 
+  hwcTrace("close: HWCRLSEXCLUSIVE escape", bInfo->boardNum, 0);
   retVal = ExtEscape((HDC) bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), sizeof(ctxReq), (LPSTR) &ctxReq, /**/
                      sizeof(ctxRes), (LPSTR) &ctxRes);
+  hwcTrace("close: HWCRLSEXCLUSIVE returned retVal / resStatus", retVal, ctxRes.resStatus);
 
    GDBG_INFO(80, "%s:  sizeof(ctxRes) = %d\n", FN_NAME, sizeof(ctxRes));
    GDBG_INFO(80, "%s:  sizeof(ctxRes) = %d\n", FN_NAME, sizeof(ctxRes));
@@ -5951,7 +6119,9 @@ hwcRestoreVideo_release:
 #endif /* HWC_EXT_INIT */
 
   /* reset video */
+  hwcTrace("close: hwcResetVideo", 0, 0);
   hwcResetVideo(bInfo);
+  hwcTrace("close: hwcRestoreVideo done", 0, 0);
 
   return FXTRUE;
 #undef FN_NAME
@@ -6057,24 +6227,40 @@ void hwcWriteConfigRegister(hwcBoardInfo *bInfo, FxU32 chipNumber, FxU32 offset,
 }
 
 /* These are not */                        
+/* [retro3dfx AA-TRACE] Both toggles do NOTHING unless FX_GLIDE_A0_READ_ABORT
+ * is set (read through hwcGetenv: process environment, then the glide
+ * registry key) and the board is in n-way SLI - so the trace says which, and
+ * then each config read-modify-write (reg = chip << 16 | offset, val = the
+ * value about to be written; the "read" line comes before the read). */
 void hwcSLIReadEnable(hwcBoardInfo *bInfo)
 {
   FxU32 cfgSliLfbCtrl;
   FxU32 cfgAALfbCtrl;
   FxU32 chipNumber;
+  const char *readAbort = GETENV("FX_GLIDE_A0_READ_ABORT");
 
-  if(GETENV("FX_GLIDE_A0_READ_ABORT")) {
+  hwcTrace("sli read enable: FX_GLIDE_A0_READ_ABORT set / nwaySli",
+           readAbort ? 1 : 0, bInfo->h3nwaySli);
+  if(readAbort) {
     if(bInfo->h3nwaySli > 1) {
       for(chipNumber = 0; chipNumber < bInfo->pciInfo.numChips; chipNumber++) {
         /* Turn on SLI Read */
+        hwcTrace("sli read enable: cfg read cfgSliLfbCtrl",
+                 (chipNumber << 16) | offsetof(SstPCIConfigRegs, cfgSliLfbCtrl), 0);
         cfgSliLfbCtrl = hwcReadConfigRegister(bInfo, chipNumber, offsetof(SstPCIConfigRegs, cfgSliLfbCtrl));
         cfgSliLfbCtrl |= (SST_SLI_LFB_READ_ENABLE);
+        hwcTrace("sli read enable: cfg write cfgSliLfbCtrl |= READ_EN",
+                 (chipNumber << 16) | offsetof(SstPCIConfigRegs, cfgSliLfbCtrl), cfgSliLfbCtrl);
         hwcWriteConfigRegister(bInfo, chipNumber, offsetof(SstPCIConfigRegs, cfgSliLfbCtrl), cfgSliLfbCtrl);
         
         /* Turn off AA read if it is not supposed to be enabled */
         if(bInfo->h3pixelSample < 2) {
+            hwcTrace("sli read enable: cfg read cfgAALfbCtrl",
+                     (chipNumber << 16) | offsetof(SstPCIConfigRegs, cfgAALfbCtrl), 0);
             cfgAALfbCtrl = hwcReadConfigRegister(bInfo, chipNumber, offsetof(SstPCIConfigRegs, cfgAALfbCtrl));
             cfgAALfbCtrl &= ~(SST_AA_LFB_READ_ENABLE);
+            hwcTrace("sli read enable: cfg write cfgAALfbCtrl &= ~READ_EN",
+                     (chipNumber << 16) | offsetof(SstPCIConfigRegs, cfgAALfbCtrl), cfgAALfbCtrl);
             hwcWriteConfigRegister(bInfo, chipNumber, offsetof(SstPCIConfigRegs, cfgAALfbCtrl), cfgAALfbCtrl);
         } 
       }
@@ -6087,21 +6273,178 @@ void hwcSLIReadDisable(hwcBoardInfo *bInfo)
   FxU32 cfgSliLfbCtrl;
   FxU32 cfgAALfbCtrl;
   FxU32 chipNumber;
+  const char *readAbort = GETENV("FX_GLIDE_A0_READ_ABORT");
   
-  if(GETENV("FX_GLIDE_A0_READ_ABORT")) {
+  hwcTrace("sli read disable: FX_GLIDE_A0_READ_ABORT set / nwaySli",
+           readAbort ? 1 : 0, bInfo->h3nwaySli);
+  if(readAbort) {
     if(bInfo->h3nwaySli > 1) {
         for(chipNumber = 0; chipNumber < bInfo->pciInfo.numChips; chipNumber++) {
         /* Turn off SLI Read */
+        hwcTrace("sli read disable: cfg read cfgSliLfbCtrl",
+                 (chipNumber << 16) | offsetof(SstPCIConfigRegs, cfgSliLfbCtrl), 0);
         cfgSliLfbCtrl = hwcReadConfigRegister(bInfo, chipNumber, offsetof(SstPCIConfigRegs, cfgSliLfbCtrl));
         cfgSliLfbCtrl &= ~(SST_SLI_LFB_READ_ENABLE);
+        hwcTrace("sli read disable: cfg write cfgSliLfbCtrl &= ~READ_EN",
+                 (chipNumber << 16) | offsetof(SstPCIConfigRegs, cfgSliLfbCtrl), cfgSliLfbCtrl);
         hwcWriteConfigRegister(bInfo, chipNumber, offsetof(SstPCIConfigRegs, cfgSliLfbCtrl), cfgSliLfbCtrl);
         
         /* Turn on AA Read */
+        hwcTrace("sli read disable: cfg read cfgAALfbCtrl",
+                 (chipNumber << 16) | offsetof(SstPCIConfigRegs, cfgAALfbCtrl), 0);
         cfgAALfbCtrl = hwcReadConfigRegister(bInfo, chipNumber, offsetof(SstPCIConfigRegs, cfgAALfbCtrl));
         cfgAALfbCtrl |= (SST_AA_LFB_READ_ENABLE);
+        hwcTrace("sli read disable: cfg write cfgAALfbCtrl |= READ_EN",
+                 (chipNumber << 16) | offsetof(SstPCIConfigRegs, cfgAALfbCtrl), cfgAALfbCtrl);
         hwcWriteConfigRegister(bInfo, chipNumber, offsetof(SstPCIConfigRegs, cfgAALfbCtrl), cfgAALfbCtrl);
       }
     }           
+  }
+}
+
+/* [retro3dfx AA-TRACE] Step trace for the V5 6000 AA deep wedges (2026-09-26:
+ * cfg 3 froze the PC in grLfbReadRegion, cfg 7 and cfg 1 inside grSstWinOpen,
+ * each AFTER the kernel's SLI/AA setup had completed). A hung PCI cycle takes
+ * the CPU with it, so nothing after the freeze can be written: every line is
+ * pushed through fflush AND FlushFileBuffers before the caller touches the
+ * hardware, and the file's last line names the access that never finished.
+ *
+ * FX_GLIDE_TRACE=<n>, n > 0, turns it on at level n (1 = steps, 2 = steps
+ * plus a bounded sync after each FIFO step - see minihwc.h). It is read with
+ * plain getenv, the process environment ONLY, once per process: hwcGetenv's
+ * registry fallback would let a value left under the glide key make every
+ * Glide app on the box flush the disk at every step (vendor leftovers there
+ * already mis-steered glidelab once). FX_GLIDE_TRACE_FILE=<path> picks the
+ * file; the default is where glidelab's own step log lives. The file is
+ * appended to, one "=== glidetrace" header per process.
+ *
+ * A file that cannot be opened turns the trace off rather than failing an
+ * open - but SAYS so (debugger output, GDBG, RETRO_GLIDE_MAPLOG): a trace
+ * that was asked for and silently absent reads, after a wedge, as "the trace
+ * never reached the first step". */
+#define HWC_TRACE_PATH "C:\\vcr\\glidelab\\glidetrace.log"
+
+#ifdef _WIN32
+#include <io.h>
+#endif
+
+static int   hwcTraceState = -1;        /* -1 not asked yet, 0 off, else the level */
+static FILE *hwcTraceFile;
+
+int
+hwcTraceLevel(void)
+{
+  if (hwcTraceState < 0) {
+    const char *e = getenv("FX_GLIDE_TRACE");
+    int level = (e && *e) ? atoi(e) : 0;
+    hwcTraceState = (level > 0) ? level : 0;
+  }
+  return hwcTraceState;
+}
+
+FxBool
+hwcTraceOn(void)
+{
+  return (hwcTraceLevel() > 0) ? FXTRUE : FXFALSE;
+}
+
+/* the trace file, opened on first use; NULL (and the trace off) when it
+ * cannot be - which is reported, once */
+static FILE *
+hwcTraceOpen(void)
+{
+  const char *path;
+
+  if (hwcTraceFile)
+    return hwcTraceFile;
+  path = getenv("FX_GLIDE_TRACE_FILE");
+  if (!path || !*path)
+    path = HWC_TRACE_PATH;
+  hwcTraceFile = fopen(path, "a");
+  if (!hwcTraceFile) {
+    char msg[MAX_PATH + 128];
+    const int level = hwcTraceState;
+
+    hwcTraceState = 0;
+    sprintf(msg, "glide3x h5: FX_GLIDE_TRACE=%d asked, but the trace file \"%.*s\" "
+            "cannot be opened - TRACE OFF\n", level, MAX_PATH, path);
+#ifdef _WIN32
+    OutputDebugStringA(msg);
+#endif
+    GDBG_INFO(0, "%s", msg);
+    hwcLogLine("%s", msg);
+    return NULL;
+  }
+#ifdef _WIN32
+  fprintf(hwcTraceFile, "=== glidetrace pid=%lu tick=%lu level=%d file=%s\n",
+          (unsigned long) GetCurrentProcessId(), (unsigned long) GetTickCount(),
+          hwcTraceState, path);
+#else
+  fprintf(hwcTraceFile, "=== glidetrace level=%d file=%s\n", hwcTraceState, path);
+#endif
+  return hwcTraceFile;
+}
+
+void
+hwcTrace(const char *step, FxU32 reg, FxU32 val)
+{
+  FILE *f;
+
+  if (!hwcTraceOn())
+    return;
+  if (!(f = hwcTraceOpen()))
+    return;
+#ifdef _WIN32
+  fprintf(f, "%lu %s reg=%08lx val=%08lx\n", (unsigned long) GetTickCount(),
+          step, (unsigned long) reg, (unsigned long) val);
+#else
+  fprintf(f, "%s reg=%08lx val=%08lx\n", step, (unsigned long) reg,
+          (unsigned long) val);
+#endif
+  fflush(f);
+#ifdef _WIN32
+  /* fflush only reaches the OS cache; a frozen PC never writes that back */
+  FlushFileBuffers((HANDLE) _get_osfhandle(_fileno(f)));
+#endif
+}
+
+/* Every SLI/AA config register of every chip on the board (realNumChips, not
+ * numChips: under SSTH3_SLI_AA_CONFIGURATION=1 Glide drives one chip while
+ * the kernel may have set up all four). Config cycles only - no memory BAR is
+ * touched - and each read is announced before it is issued. reg = chip << 16
+ * | config offset. */
+void
+hwcTraceCfg(hwcBoardInfo *bInfo, const char *why)
+{
+  static const struct { FxU32 off; const char *name; } regs[] = {
+    { offsetof(SstPCIConfigRegs, cfgInitEnable_FabID),      "cfgInitEnable" },
+    { offsetof(SstPCIConfigRegs, cfgPciDecode),             "cfgPciDecode" },
+    { offsetof(SstPCIConfigRegs, cfgVideoCtrl0),            "cfgVideoCtrl0" },
+    { offsetof(SstPCIConfigRegs, cfgVideoCtrl1),            "cfgVideoCtrl1" },
+    { offsetof(SstPCIConfigRegs, cfgVideoCtrl2),            "cfgVideoCtrl2" },
+    { offsetof(SstPCIConfigRegs, cfgSliLfbCtrl),            "cfgSliLfbCtrl" },
+    { offsetof(SstPCIConfigRegs, cfgAADepthBufferAperture), "cfgAADepthBufferAperture" },
+    { offsetof(SstPCIConfigRegs, cfgAALfbCtrl),             "cfgAALfbCtrl" },
+    { offsetof(SstPCIConfigRegs, cfgSliAAMisc),             "cfgSliAAMisc" },
+  };
+  char step[96];
+  FxU32 chip, i, n, v;
+
+  if (!hwcTraceOn() || !bInfo)
+    return;
+  n = bInfo->pciInfo.realNumChips;
+  if (n < 1 || n > 4)
+    n = bInfo->pciInfo.numChips;
+  if (n < 1 || n > 4)
+    n = 1;
+  for (chip = 0; chip < n; chip++) {
+    for (i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+      sprintf(step, "cfg %s: chip%lu %s read", why, (unsigned long) chip, regs[i].name);
+      hwcTrace(step, (chip << 16) | regs[i].off, 0);
+      v = hwcReadConfigRegister(bInfo, chip, regs[i].off);
+      sprintf(step, "cfg %s: chip%lu %s =", why, (unsigned long) chip, regs[i].name);
+      hwcTrace(step, (chip << 16) | regs[i].off, v);
+    }
   }
 }
 #endif
@@ -8527,6 +8870,8 @@ hwcGammaTable(hwcBoardInfo *bInfo, FxU32 nEntries, FxU32 *r, FxU32 *g, FxU32 *b)
   char *psContrast = "FX_GLIDE_CONTRAST";
   FxFloat brightness = 0.0f;
   FxFloat contrast = 1.0f;
+  FxU32 v56kDacFix = 0;       /* [retro3dfx AA-TRACE] the 7-bit table below was used */
+  FxU32 dacFailed = 0;        /* entries whose write never read back */
 
   /* override */
   /* Adjust Gamma as user selected */
@@ -8566,6 +8911,7 @@ hwcGammaTable(hwcBoardInfo *bInfo, FxU32 nEntries, FxU32 *r, FxU32 *g, FxU32 *b)
     const char* envStr = GETENV("FX_GLIDE_V56K_DAC_FIX");
     if ((!envStr || atoi(envStr) > 0) &&
         bInfo->pciInfo.numChips == 4 && bInfo->h3pixelSample >= 4) {
+      v56kDacFix = 1;
       /* Go through 1 to 127. Row 0 uses special default. See adjustBrightnessAndContrast_m(). */
       for (i = 1; i < 128; i++) {
         /* DAC output is doubled in 4x, 8xFSAA. Divide by 2 */
@@ -8583,6 +8929,12 @@ hwcGammaTable(hwcBoardInfo *bInfo, FxU32 nEntries, FxU32 *r, FxU32 *g, FxU32 *b)
    **  mucking about with a bunch of 32-bit data in 16-bit driver
    **  code.
    */
+  /* [retro3dfx AA-TRACE] the first video-clock-domain accesses of an open:
+   * direct master DAC MMIO, after the kernel has re-muxed the video for
+   * SLI/AA. One line for the whole loop, not one per entry.
+   * reg = V56K DAC fix used << 16 | entries, val = pixelSample << 8 | numChips */
+  hwcTrace("gamma: io load vidProcCfg, then dacAddr/dacData loop",
+           (v56kDacFix << 16) | nEntries, (bInfo->h3pixelSample << 8) | bInfo->pciInfo.numChips);
   HWC_IO_LOAD( bInfo->regInfo, vidProcCfg, vidProcCfg);
   
   /* Determin which set of CLUT entries are selected */
@@ -8617,10 +8969,12 @@ hwcGammaTable(hwcBoardInfo *bInfo, FxU32 nEntries, FxU32 *r, FxU32 *g, FxU32 *b)
       repeat --;
     }
     if (!repeat) {
+      dacFailed++;
       GDBG_INFO(0, "%s: Error Writing DacData [%d, %x]. DacBase = %d\n",
                 FN_NAME, i, gRamp[i], dacBase);
     }
   }
+  hwcTrace("gamma: dac loop done (reg=dacBase val=entries never read back)", dacBase, dacFailed);
 
   return FXTRUE;
   

@@ -1038,24 +1038,72 @@ assertDefaultState( void )
   gc->state.mode2ppcTMU = 0xFFFFFFFF;
 } /* assertDefaultState */
 
+/* [retro3dfx AA-TRACE] Level 2 (FX_GLIDE_TRACE=2): after a FIFO step, wait
+ * until the chips have EXECUTED it - bounded, by grFinish's own poll limit -
+ * and say so. A FIFO write only queues a command; the chips run it later, so
+ * without this a wedge caused by running it surfaces at whichever MMIO read
+ * comes next, steps later. With it, a "sync:" line with nothing after it
+ * names the command the chips never finished (or the status read that never
+ * returned), and "executed:" names one they did (reg = SST_BUSY still set
+ * after the bound, val = the status read). grFinish adds a nopCMD and a bump
+ * to the stream: level 2 is a diagnostic mode, not the default. Level 0/1:
+ * nothing at all. */
+static void
+_grTraceSync(const char *step)
+{
+  char line[160];
+  FxU32 status;
+
+  if (hwcTraceLevel() < 2)
+    return;
+  sprintf(line, "sync: grFinish after %.120s", step);
+  hwcTrace(line, 0, 0);
+  grFinish();
+  status = _grSstStatus();
+  sprintf(line, "executed: %.120s", step);
+  hwcTrace(line, (status & SST_BUSY) ? 1 : 0, status);
+}
+
 #ifndef	DRI_BUILD
 static void 
 clearBuffers( GrGC *gc ) 
 {
   /* Get rid of crap in the buffers. */
+  hwcTrace("clearBuffers: grClipWindow (fifo clip registers)", gc->state.screen_width,
+           gc->state.screen_height);
   grClipWindow(0, 0, gc->state.screen_width, 
                gc->state.screen_height);
   if ( gc->state.num_buffers > 1 ) {
+    /* [retro3dfx AA-TRACE] a swap also waits on every chip's fifo read
+     * pointer (_grBufferNumPending), so each one is its own step */
+    hwcTrace("clearBuffers: clear 1", 0, 0);
     grBufferClear( 0, 0, 0UL );
+    _grTraceSync("clearBuffers: clear 1");
+    hwcTrace("clearBuffers: swap 1", 0, 0);
     grBufferSwap( 1 );
+    _grTraceSync("clearBuffers: swap 1");
+    hwcTrace("clearBuffers: clear 2", 0, 0);
     grBufferClear( 0, 0, 0xFFFFFFFFUL );
+    _grTraceSync("clearBuffers: clear 2");
+    hwcTrace("clearBuffers: swap 2", 0, 0);
     grBufferSwap( 1 );
+    _grTraceSync("clearBuffers: swap 2");
+    hwcTrace("clearBuffers: clear 3", 0, 0);
     grBufferClear( 0, 0, 0xFFFFFFFFUL );
+    _grTraceSync("clearBuffers: clear 3");
+    hwcTrace("clearBuffers: swap 3", 0, 0);
     grBufferSwap( 1 );
+    _grTraceSync("clearBuffers: swap 3");
+    hwcTrace("clearBuffers: grRenderBuffer BACK (fifo colBufferAddr)", 0, 0);
     grRenderBuffer( GR_BUFFER_BACKBUFFER );
+    _grTraceSync("clearBuffers: grRenderBuffer BACK");
   } else {
+    hwcTrace("clearBuffers: clear (single buffer)", 0, 0);
     grBufferClear( 0, 0, 0xFFFFFFFFUL );
+    _grTraceSync("clearBuffers: clear (single buffer)");
+    hwcTrace("clearBuffers: grRenderBuffer FRONT (fifo colBufferAddr)", 0, 0);
     grRenderBuffer( GR_BUFFER_FRONTBUFFER );
+    _grTraceSync("clearBuffers: grRenderBuffer FRONT");
   }
 } /* clearBuffers */
 #elif 0	/* defined(DRI_BUILD) */ /* not used in DRI build */
@@ -1089,16 +1137,23 @@ doSplash( void )
 
   /* The splash screen wants a swapped Y origin, which doesn't
    * work in all SLI configs. */
-  if(_GlideRoot.environment.sliBandHeightForce)
+  if(_GlideRoot.environment.sliBandHeightForce) {
+    hwcTrace("splash: skipped (sliBandHeightForce)", 0, 0);
     return;
+  }
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32) && (defined(GLIDE_SPLASH)||defined(GLIDE_PLUG))
   {
     FxBool
       didLoad;
 
+    /* [retro3dfx AA-TRACE] a third-party plugin that draws through Glide
+     * during the open: say whether it is there and whether it ran */
+    hwcTrace("splash: LoadLibrary 3dfxspl3.dll (reg=already loaded)",
+             gc->pluginInfo.moduleHandle != NULL, 0);
     if (gc->pluginInfo.moduleHandle == NULL) gc->pluginInfo.moduleHandle = LoadLibrary("3dfxspl3.dll");
     didLoad = (gc->pluginInfo.moduleHandle != NULL);
+    hwcTrace("splash: plugin present", didLoad, 0);
     if (didLoad) {
       gc->pluginInfo.initProc = (GrSplashInitProc)GetProcAddress(gc->pluginInfo.moduleHandle, 
                                                                  "_fxSplashInit@24");
@@ -1119,13 +1174,16 @@ doSplash( void )
         /* Protect ourselves from the splash screen */
         grGlideGetState(&glideState);
         {
+          hwcTrace("splash: plugin init (draws through Glide)", 0, 0);
           didLoad = (*gc->pluginInfo.initProc)(gc->grHwnd,
                                                gc->state.screen_width, gc->state.screen_height,
                                                gc->grColBuf, gc->grAuxBuf,
                                                gc->state.color_format);
+          hwcTrace("splash: plugin init returned", didLoad, 0);
           if (!didLoad) (*gc->pluginInfo.shutdownProc)();
         }
         grGlideSetState((const void*)&glideState);
+        _grTraceSync("splash: plugin init + grGlideSetState");
       }
       
       if (!didLoad) FreeLibrary(gc->pluginInfo.moduleHandle);
@@ -1137,11 +1195,13 @@ doSplash( void )
 #endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
 
 #ifdef GLIDE_SPLASH
+  hwcTrace("splash: grSplash (reg=noSplash)", _GlideRoot.environment.noSplash, 0);
   if (_GlideRoot.environment.noSplash == 0) {
     grSplash(0.0f, 0.0f, 
              (float)gc->state.screen_width,
              (float)gc->state.screen_height,
              0);
+    _grTraceSync("splash: grSplash");
   }
   _GlideRoot.environment.noSplash = 1;
 #endif
@@ -2132,6 +2192,20 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     /* enable analog for 8xaa 4 chip cards */
     if( gc->chipCount == 4 ) gc->bInfo->h3analogSli = 1 ;
 
+    /* [retro3dfx AA-TRACE] the topology Glide settled on for this open.
+     * Under SSTH3_SLI_AA_CONFIGURATION=1 forceSingleChip drops chipCount to
+     * 1 AFTER grSamplesPerChip was chosen for the whole board. */
+    if (hwcTraceOn()) {
+      hwcTrace("winopen: chipCount / sliCount", gc->chipCount, gc->sliCount);
+      hwcTrace("winopen: grPixelSample / grSamplesPerChip", gc->grPixelSample,
+               gc->grSamplesPerChip);
+      hwcTrace("winopen: enableSecondaryBuffer / sampleOffsetIndex",
+               gc->enableSecondaryBuffer, gc->sampleOffsetIndex);
+      hwcTrace("winopen: forceSingleChip / analogSli",
+               _GlideRoot.environment.forceSingleChip, gc->bInfo->h3analogSli);
+      hwcTrace("winopen: pixelformat / sliBandHeight log2", pixelformat, gc->sliBandHeight);
+    }
+
     GDBG_INFO(80, "%s: sliCount = %d\n", FN_NAME, gc->sliCount);
     GDBG_INFO(80, "%s: chipCount = %d\n", FN_NAME, gc->chipCount);
     
@@ -2226,12 +2300,17 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
      * board and re-cache our hw pointers.  
      */
     if (!gc->bInfo->isMapped) {
+      /* [retro3dfx AA-TRACE] a re-open after a close unmapped the board
+       * (glidelab `cycle`): the registers are re-initialised here (dramInit1,
+       * pciInit0 read-modify-write) */
+      hwcTrace("winopen: re-open - hwcMapBoard", 0, 0);
       if (!hwcMapBoard(bInfo, HWC_BASE_ADDR_MASK)) {
         GDBG_INFO( gc->myLevel, "Failed to re-map the hw.\n" );
         GrErrorCallback( FN_NAME": Failed to re-map the hw.", FXFALSE );
         GR_RETURN( FXFALSE );
       }
 
+      hwcTrace("winopen: re-open - hwcInitRegisters (pciInit0)", 0, 0);
       if (!hwcInitRegisters(bInfo)) {
         GDBG_INFO( gc->myLevel, "Failed to re-initialize the hw.\n" );
         GrErrorCallback( FN_NAME": Failed to re-initialize the hw.", FXFALSE );
@@ -2310,11 +2389,14 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     vInfo->vRefresh = gc->grSstRefresh;
 
     GDBG_INFO(80, "current_sst: %d\n", _GlideRoot.current_sst);
+    hwcTrace("winopen: hwcInitVideo (mode set, SLI/AA request)", bInfo->buffInfo.enable2ndbuffer,
+             bInfo->buffInfo.colBuffStart1[0]);
     if ( hwcInitVideo( bInfo, FXTRUE, gc->vidTimings, hwPixelFormat, FXTRUE ) == FXFALSE ) {
       GrErrorCallback(hwcGetErrorString(), FXFALSE);
       GDBG_INFO( gc->myLevel, "hwcInitVideo failed\n" );
       return 0;
     }
+    hwcTrace("winopen: hwcInitVideo returned", 0, 0);
 
     /* Restore the function specializations if the user is trying to
      * recover. This only resets the non-null environment. The actual
@@ -2342,7 +2424,12 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     if ( !gc->open )  /* If we already have a context open, then lets not
                          re-initialize the pointers                          */                                             
     {
+      /* [retro3dfx AA-TRACE] an escape: the display driver shares the
+       * lost-context flag with this process */
+      hwcTrace("winopen: hwcShareContextData (escape)", 0, 0);
       hwcShareContextData(gc->bInfo, &(gc->lostContext));
+      hwcTrace("winopen: hwcShareContextData returned (reg=lostContext set)",
+               gc->lostContext != NULL, 0);
       gc->cmdTransportInfo.ptrLostContext = &(gc->lostContext);
     }
     
@@ -2351,10 +2438,15 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     *gc->lostContext = FXFALSE;
 #endif /* GLIDE_CHECK_CONTEXT */
 
+    /* [retro3dfx AA-TRACE] direct master DAC MMIO (hwcGammaTable traces the
+     * loop itself) - AFTER hwcInitVideo, i.e. the first video-clock-domain
+     * accesses under the video mux the kernel's SLI/AA setup just chose */
+    hwcTrace("winopen: hwcGammaRGB (master DAC)", 0, 0);
     hwcGammaRGB(gc->bInfo,
                 _GlideRoot.environment.gammaR,
                 _GlideRoot.environment.gammaG,
                 _GlideRoot.environment.gammaB);
+    hwcTrace("winopen: hwcGammaRGB returned", 0, 0);
 
     /* Setup memory configuration */
     gc->fbOffset = bInfo->fbOffset;
@@ -2412,6 +2504,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     GDBG_INFO(1, "autoBump: 0x%x\n", _GlideRoot.environment.autoBump);
     /* The logic for this is hosed for PowerPC, where we disable auto-bump even
        on PCI. */
+    hwcTrace("winopen: command fifo init (autoBump)", _GlideRoot.environment.autoBump, 0);
     if ((gc->cmdTransportInfo.autoBump = _GlideRoot.environment.autoBump)) {
       if (!hwcInitFifo( bInfo, gc->cmdTransportInfo.autoBump)) {
         hwcRestoreVideo(bInfo);
@@ -2420,6 +2513,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
         GR_RETURN(FXFALSE);
       }
     } else {
+      hwcTrace("winopen: hwcInitAGPFifo (autoBump off)", 0, 0);
       /* %%KCD - I pass in true because I know this will just fall through to hwcInitFifo() */
 #if __POWERPC__
       if (!hwcInitAGPFifo(bInfo, FXFALSE)) {
@@ -2435,10 +2529,13 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
        * allocation might have failed for some reason, and fallen back
        * to using the normal video command fifo.
        */
+      hwcTrace("winopen: cagp load cmdFifo0.baseSize (where the fifo went)", 0, 0);
       gc->cmdTransportInfo.autoBump = ((GR_CAGP_GET(baseSize) & SST_CMDFIFO_DISABLE_HOLES) == 0);
       GDBG_INFO(gc->myLevel, "autoBump = %i\n", gc->cmdTransportInfo.autoBump);
     }
   
+    hwcTrace("winopen: command fifo initialised", gc->cmdTransportInfo.autoBump, 0);
+
     /* COMMAND FIFO SETUP */
     fInfo  = &gc->bInfo->fifoInfo;
   
@@ -2772,6 +2869,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
      * start of the fifo.
      */
     gcFifo->fifoPtr  = gcFifo->fifoStart;
+    hwcTrace("winopen: io load master cmdFifo0 read ptr", gcFifo->fifoOffset, 0);
     gcFifo->fifoRead = HW_FIFO_PTR( FXTRUE );
 #endif /* USE_PACKET_FIFO */
     
@@ -2862,13 +2960,19 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     gc->state.shadow.fbzMode = ( SST_ENRECTCLIP | SST_ENZBIAS );
   
     GDBG_INFO( gc->myLevel, "   Setting up initial draw buffer state\n" );
+    /* [retro3dfx AA-TRACE] the first commands through the new FIFO; at
+     * level 2 each one is waited for (_grTraceSync) */
+    hwcTrace("winopen: fifo leftOverlayBuf", gc->buffers0[gc->frontBuffer], 0);
     REG_GROUP_BEGIN(BROADCAST_ID, leftOverlayBuf, 1, 0x1);
     REG_GROUP_SET(hw, leftOverlayBuf, gc->buffers0[gc->frontBuffer]);
     REG_GROUP_END();
+    _grTraceSync("winopen: fifo leftOverlayBuf");
   
+    hwcTrace("winopen: fifo swapbufferCMD 0 (immediate swap)", 0, 0);
     REG_GROUP_BEGIN(BROADCAST_ID, swapbufferCMD, 1, 0x1); 
     REG_GROUP_SET(hw, swapbufferCMD, 0x0);
     REG_GROUP_END();
+    _grTraceSync("winopen: fifo swapbufferCMD");
 
     gc->state.shadow.colBufferAddr = gc->buffers0[gc->curBuffer];
     gc->state.shadow.colBufferStride = gc->strideInTiles | SST_BUFFER_MEMORY_TILED;
@@ -2877,9 +2981,13 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
   
 #ifdef GLIDE_INIT_HWC
     if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+      hwcTrace("winopen: fifo chipMask", gc->chipmask, 0);
       _grChipMask( gc->chipmask );
+      _grTraceSync("winopen: fifo chipMask");
     }
 
+    hwcTrace("winopen: fifo colBufferAddr/Stride + auxBufferAddr/Stride (primary)",
+             gc->state.shadow.colBufferAddr, gc->state.shadow.auxBufferAddr);
     REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 4, 0xf);
     {
       REG_GROUP_SET(hw, colBufferAddr, gc->state.shadow.colBufferAddr);
@@ -2893,9 +3001,12 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
       REG_GROUP_SET(hw, auxBufferStride, gc->state.shadow.auxBufferStride); 
     }
     REG_GROUP_END();
+    _grTraceSync("winopen: fifo colBufferAddr/auxBufferAddr (primary)");
     if (gc->grPixelSample > 1) {
         
       if(gc->enableSecondaryBuffer) {
+        hwcTrace("winopen: fifo colBufferAddr/auxBufferAddr (SECONDARY)",
+                 gc->buffers1[gc->curBuffer], gc->buffers1[nColBuffers]);
         REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 4, 0xf);
         {
             REG_GROUP_SET(hw, colBufferAddr, gc->buffers1[gc->curBuffer] | SST_BUFFER_BASE_SELECT);
@@ -2912,11 +3023,14 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
             REG_GROUP_SET(hw, auxBufferStride, gc->state.shadow.auxBufferStride); 
         }
         REG_GROUP_END();
+        _grTraceSync("winopen: fifo colBufferAddr/auxBufferAddr (SECONDARY)");
       }
       /*
       ** setup aaCtrl register
       */
       {
+        hwcTrace("winopen: aaCtrl per chip (reg=last chip, val=enableSecondary)",
+                 gc->chipCount - 1, gc->enableSecondaryBuffer);
         _grAAOffsetValue(_GlideRoot.environment.aaXOffset[gc->sampleOffsetIndex],
                          _GlideRoot.environment.aaYOffset[gc->sampleOffsetIndex],
                          0, gc->chipCount - 1, FXTRUE, gc->enableSecondaryBuffer) ;
@@ -2924,6 +3038,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     }
     
     if (gc->sliCount > 1) {
+      hwcTrace("winopen: sliCtrl per chip", gc->chipCount, gc->sliCount);
       _grEnableSliCtrl();
     }
 
@@ -3018,11 +3133,15 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
       /*
       ** setup default rendermode
       */
+      hwcTrace("winopen: fifo renderMode", pixelformat, 0);
       _grRenderMode(pixelformat);
+      _grTraceSync("winopen: fifo renderMode");
     }
 
     GDBG_INFO( gc->myLevel, "  Setting all Glide state\n" );
+    hwcTrace("winopen: assertDefaultState", 0, 0);
     assertDefaultState();
+    _grTraceSync("winopen: assertDefaultState");
 #ifdef DRI_BUILD
     if (nColBuffers>1)
 	grRenderBuffer(GR_BUFFER_BACKBUFFER);
@@ -3030,14 +3149,18 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
 	grRenderBuffer(GR_BUFFER_FRONTBUFFER);
     grClipWindow(0, 0, gc->state.screen_width, gc->state.screen_height);
 #else	/* defined(DRI_BUILD) */
+    hwcTrace("winopen: clearBuffers (num_buffers)", gc->state.num_buffers, 0);
     clearBuffers( gc );
+    hwcTrace("winopen: clearBuffers returned", 0, 0);
 #endif	/* defined(DRI_BUILD) */
     gc->state.color_format = format;
 
     /* --------------------------------------------------------
        Splash Screen
        --------------------------------------------------------*/
+    hwcTrace("winopen: doSplash", 0, 0);
     doSplash();
+    hwcTrace("winopen: done", 0, 0);
 
     gc->windowed = FXFALSE;
     _GlideRoot.windowsInit[_GlideRoot.current_sst]++; /* to avoid race with grSstControl() */
@@ -3867,6 +3990,9 @@ _grSstSetColumnsOfNWidth(FxU32 width)
 ** _grChipMask
 */
 
+#define TR_CHIPMASK_MAX 512
+static FxU32 trChipMaskLines;   /* [retro3dfx AA-TRACE] chipMask changes traced */
+
 void
 _grChipMask(FxU32 mask)
 {
@@ -3877,6 +4003,16 @@ _grChipMask(FxU32 mask)
   /* Optimized out redundant changes since changing the chipMask
    * field causes a pipeline flush! */
   if(mask != gc->state.shadow.chipMask) {
+    /* [retro3dfx AA-TRACE] only a real change writes the FIFO. The state
+     * validation and texture paths change it too, so a long session traces
+     * only the first TR_CHIPMASK_MAX changes, and says where it stopped. */
+    if (trChipMaskLines < TR_CHIPMASK_MAX && hwcTraceOn()) {
+      trChipMaskLines++;
+      hwcTrace(trChipMaskLines < TR_CHIPMASK_MAX
+               ? "chipMask: fifo write (reg=old val=new)"
+               : "chipMask: fifo write (reg=old val=new) - LAST one traced",
+               gc->state.shadow.chipMask, mask);
+    }
     REG_GROUP_BEGIN(BROADCAST_ID, chipMask, 1, 0x1); 
     REG_GROUP_SET(hw, chipMask, mask);
     REG_GROUP_END();
@@ -3905,6 +4041,9 @@ _grAAOffsetValue(FxU32 *xOffset,
   GR_BEGIN_NOFIFOCHECK("_grAAOffsetValue", 85);
   GDBG_INFO_MORE(gc->myLevel, "(0x%x,0x%x,%d,%d,%d,%d)\n", xOffset, yOffset,
                  minchipid, maxchipid, enablePrimary, enableSecondary);
+  /* [retro3dfx AA-TRACE] reg = min << 8 | max chip, val = primary << 1 | secondary */
+  hwcTrace("_grAAOffsetValue: aaCtrl for chips (reg=min<<8|max val=prim<<1|sec)",
+           (minchipid << 8) | maxchipid, ((enablePrimary ? 1 : 0) << 1) | (enableSecondary ? 1 : 0));
   
   for (chipIndex = minchipid; chipIndex <= maxchipid; chipIndex++) {
   
@@ -3918,9 +4057,11 @@ _grAAOffsetValue(FxU32 *xOffset,
              ((enableSecondary) ? SST_AA_CONTROL_AA_ENABLE : 0) |
              ((enablePrimary) ? 0 : SST_AA_CONTROL_AA_DISABLE_FIRST);
 
+    hwcTrace("aaCtrl: fifo write (reg=chip)", chipIndex, aaCtrl);
     REG_GROUP_BEGIN(BROADCAST_ID, aaCtrl, 1, 0x1);
     REG_GROUP_SET(hw, aaCtrl, aaCtrl);
     REG_GROUP_END();
+    _grTraceSync("aaCtrl: fifo write");
 
   }
   
@@ -3991,9 +4132,11 @@ _grEnableSliCtrl(void)
     
     _grChipMask( 1 << chipIndex );
     
+    hwcTrace("sliCtrl: fifo write (reg=chip)", chipIndex, sliCtrl);
     REG_GROUP_BEGIN(BROADCAST_ID, sliCtrl, 1, 0x1);
     REG_GROUP_SET(hw, sliCtrl, sliCtrl);
     REG_GROUP_END();
+    _grTraceSync("sliCtrl: fifo write");
     
   }
   

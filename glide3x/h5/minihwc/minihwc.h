@@ -739,6 +739,21 @@ extern void hwcWriteConfigRegister(hwcBoardInfo *bInfo, FxU32 chipNumber, FxU32 
 extern void hwcSLIReadEnable(hwcBoardInfo *bInfo);
 extern void hwcSLIReadDisable(hwcBoardInfo *binfo);
 
+/* [retro3dfx AA-TRACE] Opt-in step trace for the SLI/AA window-open and AA
+ * LFB-read paths. FX_GLIDE_TRACE=<level> (process environment only):
+ *   1  every step, each line flushed to the disk before the hardware access
+ *      it names, so after a hard freeze the file's LAST line is the access
+ *      that never completed;
+ *   2  as 1, plus a bounded grFinish after each FIFO step of grSstWinOpen and
+ *      each clear/swap, so the last "executed" line names a command the chips
+ *      really ran (a FIFO write only queues it).
+ * FX_GLIDE_TRACE_FILE=<path> picks the file (default HWC_TRACE_PATH). Off, it
+ * costs one cached flag test. */
+extern int    hwcTraceLevel(void);
+extern FxBool hwcTraceOn(void);
+extern void   hwcTrace(const char *step, FxU32 reg, FxU32 val);
+extern void   hwcTraceCfg(hwcBoardInfo *bInfo, const char *why);
+
 extern void hwcSetSLIAAMode(hwcBoardInfo *bInfo,
                      FxU32 sliEnable,
                      FxU32 aaEnable,

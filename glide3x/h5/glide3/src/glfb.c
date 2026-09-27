@@ -1335,10 +1335,20 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
   /* Pray that no one has made any glide calls that touch the hardware... */
 #ifdef FX_GLIDE_NAPALM
   /* works only for minihwc with env FX_GLIDE_A0_READ_ABORT set. unused for linhwc. */
+  /* [retro3dfx AA-TRACE] read locks only: the AA LFB read path. The steps
+   * below are FIFO writes and status polls; the read itself is traced per
+   * scanline by grLfbReadRegion. */
+  if ((type & ~GR_LFB_NOIDLE) == GR_LFB_READ_ONLY)
+    hwcTrace("lfb lock: READ, buffer (val=sliCount<<8|chipCount)", buffer,
+             (gc->sliCount << 8) | gc->chipCount);
   if(gc->sliCount > 1 && type == GR_LFB_READ_ONLY) hwcSLIReadDisable(gc->bInfo);
 #endif
 
 #if defined(GLIDE3)
+#ifdef FX_GLIDE_NAPALM
+  if ((type & ~GR_LFB_NOIDLE) == GR_LFB_READ_ONLY)
+    hwcTrace("lfb lock: validate state (fifo)", 0, 0);
+#endif
   _grValidateState();
 #endif
 
@@ -1553,6 +1563,9 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
       /* I'm not sure why this is actually doing anything on UMA
        * architectures since reads are always done via direct LFB
        * accesses anyway, and nothing in this register affects that. -- KCD */
+#ifdef FX_GLIDE_NAPALM
+      hwcTrace("lfb lock: fifo lfbMode", 0, lfbMode);
+#endif
       GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
       GR_SET(BROADCAST_ID, hw, lfbMode, lfbMode);
       GR_CHECK_SIZE();
@@ -1799,6 +1812,8 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
           if(_3dlfb) gc->state.shadow.renderMode &= ~SST_RM_DITHER_ROTATION;
 
           /* This will screw with some shadow registers, so put them back. */
+          if (type == GR_LFB_READ_ONLY)
+            hwcTrace("lfb lock: fifo origin (renderMode/fbzMode)", origin, 0);
           _grSstOrigin(origin);
           
           gc->state.shadow.renderMode = renderMode;
@@ -1817,12 +1832,27 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
            */
           if (!gc->cmdTransportInfo.autoBump) GR_BUMP_N_GRIND;
 
+#ifdef FX_GLIDE_NAPALM
+          if (type == GR_LFB_READ_ONLY)
+            hwcTrace("lfb lock: grFinish (status polls)", 0, 0);
+#endif
           grFinish();
+#ifdef FX_GLIDE_NAPALM
+          if (type == GR_LFB_READ_ONLY)
+            hwcTrace("lfb lock: grFinish returned", 0, 0);
+#endif
         }
         /* Pray that no one makes any glide calls that touch the hardware... */
 #ifdef FX_GLIDE_NAPALM
         /* works only for minihwc with env FX_GLIDE_A0_READ_ABORT set. unused for linhwc. */
         if(gc->sliCount > 1 && type == GR_LFB_READ_ONLY) hwcSLIReadEnable(gc->bInfo);
+        if (type == GR_LFB_READ_ONLY && hwcTraceOn()) {
+          hwcTrace("lfb lock: lfbPtr - rawLfb / strideInBytes",
+                   (FxU32) ((unsigned long) info->lfbPtr - (unsigned long) gc->rawLfb),
+                   info->strideInBytes);
+          /* the SLI/AA read controls as they stand for this read */
+          hwcTraceCfg(gc->bInfo, "lfb read lock");
+        }
 #endif
 
 #if LFB_DISABLE_SLAVE_FIFO
@@ -1996,6 +2026,9 @@ static FxBool _grLfbUnlock (GrLock_t type, GrBuffer_t buffer)
     gc->lockPtrs[type] = (FxU32)-1;
 
 #ifdef FX_GLIDE_NAPALM
+    if (type == GR_LFB_READ_ONLY)
+      hwcTrace("lfb unlock: READ, restore colBufferAddr/renderMode (fifo)", buffer,
+               (gc->sliCount << 8) | gc->chipCount);
     /* works only for minihwc with env FX_GLIDE_A0_READ_ABORT set. unused for linhwc. */
     if(gc->sliCount > 1 && type == GR_LFB_READ_ONLY) {
       hwcSLIReadDisable(gc->bInfo);
@@ -2051,6 +2084,10 @@ static FxBool _grLfbUnlock (GrLock_t type, GrBuffer_t buffer)
     }
 
     if(lockCount) gc->cmdTransportInfo.lfbLockCount = lockCount - 1;
+#ifdef FX_GLIDE_NAPALM
+    if (type == GR_LFB_READ_ONLY)
+      hwcTrace("lfb unlock: done (then grFinish + SLI read toggles)", 0, 0);
+#endif
   
 #ifdef FX_GLIDE_NAPALM
     if(gc->sliCount > 1 && type == GR_LFB_READ_ONLY) {
@@ -2526,11 +2563,32 @@ static FxBool grLfbReadRegionOrigin (GrBuffer_t src_buffer, GrOriginLocation_t o
      FxU32 *src=(FxU32 *) (((char*)info.lfbPtr)+
                     (src_y*info.strideInBytes) + (src_x * bpp));
      FxI32 len = src_width * bpp;
+     /* [retro3dfx AA-TRACE] one line per scanline, before its first read:
+      * which line never completes says which chip (SLI band / AA pair)
+      * failed to answer. val = byte offset from the raw LFB base. */
+     const FxBool trOn = hwcTraceOn();
+     FxU32 trY = src_y;
+#define LFB_TRACE_LINE(p) \
+     do { if (trOn) hwcTrace("lfb read: scanline", trY, \
+                             (FxU32) ((unsigned long) (p) - (unsigned long) gc->rawLfb)); \
+          trY++; } while (0)
+#if GL_X86
+     /* inside the MMX copy loop the previous line left the MMX state live:
+      * EMMS before calling out (hwcTrace -> the C runtime and kernel32 may
+      * use the x87 stack, which aliases the MMX registers). MMX_SRCLINE loads
+      * everything it uses afresh, so the next line is unaffected. */
+#define LFB_TRACE_LINE_MMX(p) \
+     do { if (trOn) { MMX_RESET(); \
+                      hwcTrace("lfb read: scanline", trY, \
+                               (FxU32) ((unsigned long) (p) - (unsigned long) gc->rawLfb)); } \
+          trY++; } while (0)
+#endif
 
 #if GL_X86
      if(!gc->state.forced32BPP) {
        if(_GlideRoot.CPUType.os_support & _CPU_FEATURE_MMX) {
          do {
+           LFB_TRACE_LINE_MMX(src);
            MMX_SRCLINE(src, dst_data, len);
            /* adjust for next line */
            src = (FxU32 *)((FxU8 *)src + info.strideInBytes);
@@ -2541,6 +2599,7 @@ static FxBool grLfbReadRegionOrigin (GrBuffer_t src_buffer, GrOriginLocation_t o
        else
        {
          do {
+           LFB_TRACE_LINE(src);
            FPU_SRCLINE(src, dst_data, len);
            /* adjust for next line */
            src = (FxU32 *)((FxU8 *)src + info.strideInBytes);
@@ -2563,6 +2622,7 @@ static FxBool grLfbReadRegionOrigin (GrBuffer_t src_buffer, GrOriginLocation_t o
      /* like mmx loads and stores */
      if(!gc->state.forced32BPP) {
        while(src_height--) {
+         LFB_TRACE_LINE(src);
          /* adjust starting alignment */
          if (((unsigned long)src)&3) {
            /* Old code: *((FxU16 *)dst)++ = *((FxU16 *)src)++; */
@@ -2597,6 +2657,7 @@ static FxBool grLfbReadRegionOrigin (GrBuffer_t src_buffer, GrOriginLocation_t o
      /* Nice I've got to convert it from 32 bit to 16 bit */
      else if(gc->state.forced32BPP == 16) {
        while(src_height--) {
+         LFB_TRACE_LINE(src);
          /* read in dwords of pixels */
          if(len) {
            FxU32 byte_index=0;
@@ -2619,6 +2680,7 @@ static FxBool grLfbReadRegionOrigin (GrBuffer_t src_buffer, GrOriginLocation_t o
        }
      } else if (gc->state.forced32BPP == 15) {
        while(src_height--) {
+         LFB_TRACE_LINE(src);
          /* read in dwords of pixels */
          if(len) {
            FxU32 byte_index=0;
@@ -2641,6 +2703,12 @@ static FxBool grLfbReadRegionOrigin (GrBuffer_t src_buffer, GrOriginLocation_t o
        }
      }
      rv=FXTRUE;
+#undef LFB_TRACE_LINE
+#if GL_X86
+#undef LFB_TRACE_LINE_MMX
+#endif
+     if (trOn)
+       hwcTrace("lfb read: all scanlines read (reg=first val=next)", src_y, trY);
      /* unlock buffer */
      _grLfbUnlock(GR_LFB_READ_ONLY,src_buffer);
    }
