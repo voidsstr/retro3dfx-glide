@@ -1762,32 +1762,16 @@ _GlideInitEnvironment(void)
    *       type restriction and we will default to use whatever SLI
    *       is available with no AA if the variable cannot be found.
    */
-  _GlideRoot.environment.forceSingleChip = 0 ;
-  _GlideRoot.environment.aaSample = 0 ;
-  
-  switch(GLIDE_GETENV("SSTH3_SLI_AA_CONFIGURATION", 2L))
-    { 
-    case 1:
-      _GlideRoot.environment.aaSample = 2 ;
-    case 0:
-      _GlideRoot.environment.forceSingleChip = 1 ;
-      break ;
-    case 3:
-      case 6:
-      _GlideRoot.environment.aaSample = 2 ;
-      break ;
-    case 4:
-    case 7:
-      _GlideRoot.environment.aaSample = 4 ;
-      break;
-      //8xaa
-    case 8:
-      _GlideRoot.environment.aaSample = 8 ;
-        break ;
-      
-    default:
-      break ;
-    }
+  /* [retro3dfx SLIAA-GUARD] the same mapping, as h5SliAaConfigEnv()
+   * (minihwc/h5sliaa.h), so the retro-agent test maps each setting to the
+   * SLI/AA request with the code the DLL runs. 8 is 8xaa. */
+  {
+    unsigned long aaSample, forceSingleChip;
+    h5SliAaConfigEnv(GLIDE_GETENV("SSTH3_SLI_AA_CONFIGURATION", 2L),
+                     &aaSample, &forceSingleChip);
+    _GlideRoot.environment.aaSample = aaSample;
+    _GlideRoot.environment.forceSingleChip = forceSingleChip;
+  }
   
   /*
    ** AJB-  This lets Joe bag-o-donuts force 32bpp & AA rendering

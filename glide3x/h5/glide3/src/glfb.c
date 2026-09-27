@@ -345,6 +345,20 @@
 #include <lindri.h>
 #endif	/* defined(DRI_BUILD) */
 
+#ifdef FX_GLIDE_NAPALM
+#include <string.h>
+/* [retro3dfx SLIAA-GUARD] RETRO_GLIDE_AA_LFB_READ=1 lets a READ lock through
+ * in a multi-chip AA mode (see h5SliAaLfbReadOk, minihwc/h5sliaa.h). Plain
+ * getenv: the process environment only, so a value left in the glide registry
+ * key can never re-enable the read that froze .124. */
+static int
+_grAaLfbReadOptIn(void)
+{
+  const char *e = getenv("RETRO_GLIDE_AA_LFB_READ");
+  return e != NULL && strcmp(e, "1") == 0;
+}
+#endif
+
 /*---------------------------------------------------------------------------
 ** MMX specializations
 */
@@ -1334,6 +1348,20 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
 
   /* Pray that no one has made any glide calls that touch the hardware... */
 #ifdef FX_GLIDE_NAPALM
+  /* [retro3dfx SLIAA-GUARD] a READ lock with more than one sample spread over
+   * several chips is refused HERE - before the SLI read toggle below and the
+   * first FIFO write (_grValidateState). On the V5 6000 in cfg 3 the first
+   * such read froze the box (glidelab bands, step log ends at grLfbReadRegion).
+   * A failed lock is legal Glide; RETRO_GLIDE_AA_LFB_READ=1 opts back in. */
+  if ((type & ~GR_LFB_NOIDLE) == GR_LFB_READ_ONLY &&
+      !h5SliAaLfbReadOk(gc->grPixelSample, gc->chipCount, _grAaLfbReadOptIn())) {
+    hwcTrace("lfb lock: READ REFUSED - multi-chip AA (val=pixelSample<<8|chipCount)", buffer,
+             (gc->grPixelSample << 8) | gc->chipCount);
+    GDBG_INFO(gc->myLevel, "%s: READ lock refused in %d-sample AA over %d chips "
+              "(RETRO_GLIDE_AA_LFB_READ=1 allows it)\n", FN_NAME, gc->grPixelSample,
+              gc->chipCount);
+    GR_RETURN(FXFALSE);
+  }
   /* works only for minihwc with env FX_GLIDE_A0_READ_ABORT set. unused for linhwc. */
   /* [retro3dfx AA-TRACE] read locks only: the AA LFB read path. The steps
    * below are FIFO writes and status polls; the read itself is traced per

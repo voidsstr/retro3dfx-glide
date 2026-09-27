@@ -2760,6 +2760,24 @@ FxBool hwcIdleHardwareWithTimeout(hwcBoardInfo *bInfo)
   if (hwcWaitIdleBounded(bInfo))
     return FXTRUE;
 
+  /* [retro3dfx SLIAA-GUARD] traced before either branch, so a run that froze
+   * here says which one it took */
+  hwcTrace("idle: NOT idle - master reset? (reg=numChips val=pixelSample<<8|nwaySli)",
+           bInfo->pciInfo.numChips, (bInfo->h3pixelSample << 8) | bInfo->h3nwaySli);
+  if (!h5SliAaIdleResetOk(bInfo->pciInfo.numChips, bInfo->h3nwaySli, bInfo->h3pixelSample)) {
+    /* With SLI or AA on a multi-chip board the slaves snoop the master's init
+     * registers, so the miscInit0/1 reset below would reach every chip - a
+     * never-exercised action on a busy board. Report failure instead: the open
+     * fails cleanly, and the close skips its register restore and still
+     * releases exclusive mode. */
+    hwcTrace("idle: NOT idle - master reset SKIPPED on a multi-chip SLI/AA board", 0, 0);
+    GDBG_INFO(80, "Hardware timeout on idle - multi-chip SLI/AA: no master reset, failing\n");
+    hwcLogLine("idle: board not idle (%lu chips, SLI %lu, %lu samples) - master reset skipped\n",
+               (unsigned long) bInfo->pciInfo.numChips, (unsigned long) bInfo->h3nwaySli,
+               (unsigned long) bInfo->h3pixelSample);
+    return FXFALSE;
+  }
+
   GDBG_INFO(80,"Hardware timeout on idle, resetting (master) once...\n");
   /* [retro3dfx AA-TRACE] the reset branch: on a board whose slaves snoop the
    * master's init registers this reset may reach them too */
@@ -4431,6 +4449,73 @@ hwcTraceSliAAReq(const hwcExtRequest_t *q)
            q->optData.sliAAReq.MemInfo.dwTotalMemory);
   hwcTrace("SLI_AA_REQUEST: ExtEscape (kernel programs SLI/AA)", q->which, 0);
 }
+
+#if defined(FX_GLIDE_NAPALM) && defined(HWC_MINIVDD_HACK)
+/* [retro3dfx SLIAA-GUARD] An SLI/AA request no kernel can program is refused
+ * BEFORE it is sent, with the reason in the error string (grSstWinOpen hands
+ * it to the app's error callback), the AA trace and RETRO_GLIDE_MAPLOG. The
+ * combinations are hwcSliAaTupleSupported() (minihwc/h5sliaa.h): exactly the
+ * video-mux branches of vcr-kmd/dos_mode.c/the vendor W2K miniport. Without a
+ * branch every kernel still programs snooping, swap sync, pciInit0 and the AA
+ * LFB registers of every chip and leaves the video mux as it was; .124 froze
+ * on exactly that (cfg 1: {4 chips, no SLI, 2-sample AA, analog}). */
+static FxBool
+hwcSliAaTupleOk(const char *before, FxU32 chips, FxU32 sli, FxU32 aa, FxU32 high,
+                FxU32 analog)
+{
+  if (hwcSliAaTupleSupported(chips, sli, aa, high, analog))
+    return FXTRUE;
+  sprintf(errorString, "hwcInitVideo: no kernel can program the SLI/AA request {chips %lu, "
+          "sli %lu, aa %lu, sampleHigh %lu, analog %lu} - refused before %s\n",
+          (unsigned long) chips, (unsigned long) sli, (unsigned long) aa,
+          (unsigned long) high, (unsigned long) analog, before);
+  hwcTrace("sliaa: REFUSED - no kernel programs this tuple "
+           "(reg=chips<<8|sli<<4|aa val=sampleHigh<<4|analog)",
+           (chips << 8) | (sli << 4) | aa, (high << 4) | analog);
+  hwcLogLine("SLI_AA_REQUEST REFUSED %s", errorString);
+  GDBG_INFO(80, "%s", errorString);
+  return FXFALSE;
+}
+
+/* The open's request, decided from what grSstWinOpen put in bInfo, at the top
+ * of hwcInitVideo: before the DirectDraw mode set and before any register or
+ * escape of this open. The same decisions hwcInitVideo takes further down
+ * (h5SliAaRequestNeeded, h5SliAaAnalog, the tuple it fills in). */
+static FxBool
+hwcSliAaOpenOk(hwcBoardInfo *bInfo)
+{
+  h5SliAaTuple t;
+
+  if (!IS_NAPALM(bInfo->pciInfo.deviceID) ||
+      !h5SliAaRequestNeeded(bInfo->pciInfo.numChips, bInfo->h3nwaySli,
+                            bInfo->h3pixelSample, bInfo->buffInfo.enable2ndbuffer))
+    return FXTRUE;
+  if (!h5SliAaChipsDrivenOk(bInfo->pciInfo.numChips, bInfo->h3chipsDriven)) {
+    sprintf(errorString, "hwcInitVideo: Glide renders on %lu of the board's %lu chips - an "
+            "SLI/AA request naming all of them is refused\n",
+            (unsigned long) bInfo->h3chipsDriven, (unsigned long) bInfo->pciInfo.numChips);
+    hwcTrace("sliaa: REFUSED - Glide drives fewer chips than the request names "
+             "(reg=chipsDriven val=numChips)", bInfo->h3chipsDriven, bInfo->pciInfo.numChips);
+    hwcLogLine("SLI_AA_REQUEST REFUSED %s", errorString);
+    GDBG_INFO(80, "%s", errorString);
+    return FXFALSE;
+  }
+  t = h5SliAaRequestTuple(bInfo->pciInfo.numChips, bInfo->h3nwaySli, bInfo->h3pixelSample,
+                          h5SliAaAnalog(bInfo->pciInfo.numChips, bInfo->h3analogSli));
+  return hwcSliAaTupleOk("the mode set", t.chips, t.sli, t.aa, t.high, t.analog);
+}
+
+/* The same check on the bytes about to be sent, just before the escape. */
+static FxBool
+hwcSliAaReqOk(const hwcExtRequest_t *q)
+{
+  return hwcSliAaTupleOk("the escape", q->optData.sliAAReq.ChipInfo.dwChips,
+                         q->optData.sliAAReq.ChipInfo.dwsliEn,
+                         q->optData.sliAAReq.ChipInfo.dwaaEn,
+                         q->optData.sliAAReq.ChipInfo.dwaaSampleHigh,
+                         q->optData.sliAAReq.ChipInfo.dwsliAaAnalog);
+}
+#endif /* FX_GLIDE_NAPALM && HWC_MINIVDD_HACK */
 #endif /* HWC_EXT_INIT */
 
 FxBool
@@ -4468,6 +4553,13 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   hwcTrace("hwcInitVideo: enter (reg=xRes<<16|yRes val=pixelSample<<16|nwaySli<<8|numChips)",
            (bInfo->vidInfo.xRes << 16) | bInfo->vidInfo.yRes,
            (bInfo->h3pixelSample << 16) | (bInfo->h3nwaySli << 8) | bInfo->pciInfo.numChips);
+
+#if defined(HWC_EXT_INIT) && defined(FX_GLIDE_NAPALM) && defined(HWC_MINIVDD_HACK)
+  /* [retro3dfx SLIAA-GUARD] an SLI/AA request no kernel can program fails the
+   * open HERE - before the monitor re-syncs for a mode we would not use */
+  if (!hwcSliAaOpenOk(bInfo))
+    return FXFALSE;
+#endif
   
   {
     FxU32 refresh;
@@ -4786,10 +4878,9 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   */
 
 #ifdef FX_GLIDE_NAPALM
-  /* always use analog SLI for 4-way boards */
-  if(bInfo->pciInfo.numChips >= 4) {
-    bInfo->h3analogSli = FXTRUE;
-  }
+  /* always use analog SLI for 4-way boards ([retro3dfx SLIAA-GUARD]
+   * h5SliAaAnalog, the decision hwcSliAaOpenOk checked) */
+  bInfo->h3analogSli = h5SliAaAnalog(bInfo->pciInfo.numChips, bInfo->h3analogSli);
 #endif
 
   overlaymode = 1; /* We are in optimal mode by default */
@@ -5030,12 +5121,13 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   /*
    * Since I am a lazy bastard, try to use the minivdd to setup SLI/AA mode for
    * multi-chip configurations.
+   * [retro3dfx SLIAA-GUARD] the condition is h5SliAaRequestNeeded(): more than
+   * one chip, and SLI, or more than 2 samples, or 2 samples without a
+   * secondary buffer - the one hwcSliAaOpenOk() already checked.
    */
-  if (((IS_NAPALM(bInfo->pciInfo.deviceID)) &&
-       (bInfo->pciInfo.numChips > 1)) &&
-      ((bInfo->h3nwaySli > 1) ||
-       (bInfo->h3pixelSample > 2) ||
-       (bInfo->h3pixelSample == 2 && !bInfo->buffInfo.enable2ndbuffer)))
+  if (IS_NAPALM(bInfo->pciInfo.deviceID) &&
+      h5SliAaRequestNeeded(bInfo->pciInfo.numChips, bInfo->h3nwaySli,
+                           bInfo->h3pixelSample, bInfo->buffInfo.enable2ndbuffer))
   {
 
     GDBG_INFO(80, FN_NAME ": HWC_MINIVDD_HACK\n");
@@ -5081,6 +5173,8 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
          a refused SLI/AA setup logged as success. Record what came back. */
       memset(&ctxRes, 0, sizeof(ctxRes));
       hwcTraceSliAAReq(&ctxReq);   /* [retro3dfx AA-TRACE] flushed before the escape */
+      if (!hwcSliAaReqOk(&ctxReq)) /* [retro3dfx SLIAA-GUARD] the bytes about to go */
+        return FXFALSE;
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                 sizeof(ctxReq), (LPSTR) &ctxReq,
                 sizeof(ctxRes), (LPSTR) &ctxRes);
@@ -5103,6 +5197,20 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
       /* what the kernel actually left in config space, before Glide's own
        * register writes that follow */
       hwcTraceCfg(bInfo, "after SLI_AA_REQUEST");
+      /* [retro3dfx SLIAA-GUARD] honour the answer. A working request is
+       * answered ExtEscape 1, resStatus 1: measured from AmigaMerlin's kernel
+       * on .124 (cfg 5, RETRO_GLIDE_MAPLOG), and what vcr-kmd's escape returns
+       * (DrvEscape 1, VCR_HWC_OK), also when it only warns. vcr-kmd answers a
+       * refusal - nothing written - with resStatus 0. Carrying on would drive
+       * chips the kernel never set up for SLI/AA. */
+      if ((FxI32) retVal <= 0 || ctxRes.resStatus != 1) {
+        sprintf(errorString, "%s: the kernel refused the SLI/AA request (ExtEscape %ld, "
+                "resStatus %ld)\n", FN_NAME, (long) retVal, (long) ctxRes.resStatus);
+        hwcTrace("SLI_AA_REQUEST: REFUSED by the kernel - the open fails", retVal,
+                 ctxRes.resStatus);
+        hwcLogLine("SLI_AA_REQUEST REFUSED %s", errorString);
+        return FXFALSE;
+      }
 
       /* the w2k miniport doesn't copy this value to the slave chips */
       /* so for now re-write it here */
@@ -5190,9 +5298,15 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     FxBool
       retVal = FXFALSE;
                           
+    /* [retro3dfx SLIAA-GUARD] single-chip AA: program only the chips Glide
+     * renders on (h5SliAaPciOpChips). Upstream wrote the master's AA LFB
+     * control and its video mux (ENHANCED_VIDEO|LOCALMUX|DIVIDE_BY_2) into
+     * every chip of the board. */
+    const FxU32 opChips = h5SliAaPciOpChips(bInfo->pciInfo.numChips, bInfo->h3chipsDriven);
+
     ctxReq.which = HWCEXT_PCI_OP;
                               
-    for (function_number = 0; function_number < bInfo->pciInfo.numChips; function_number++) {
+    for (function_number = 0; function_number < opChips; function_number++) {
 
       /* All these are the same for each config cycle */
       ctxReq.optData.pciOpReq.DeviceId 

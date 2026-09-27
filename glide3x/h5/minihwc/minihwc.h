@@ -242,6 +242,9 @@
 #include <h3.h>
 #include <fxvid.h>
 #include <cpuid.h>
+/* [retro3dfx SLIAA-GUARD] the SLI/AA decisions as pure functions (no Win32):
+ * the request tuple, the combinations a kernel can program, and the guards */
+#include "h5sliaa.h"
 
 /* 
 **  Constants
@@ -516,6 +519,10 @@ typedef struct hwcBoardInfo_s {
   LPDIRECTDRAW  lpDD1;
   LPDIRECTDRAW2 lpDD;
 #endif /* HWC_EXT_INIT */
+  FxU32
+    h3chipsDriven;              /* [retro3dfx SLIAA-GUARD] the chips Glide renders on
+                                   (gc->chipCount at the open; 0 = not known). Can be
+                                   fewer than pciInfo.numChips: single chip, low res. */
 } hwcBoardInfo;
 
 

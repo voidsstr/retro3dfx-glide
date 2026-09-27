@@ -1614,34 +1614,27 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
           gc->state.forced32BPP = 16;
         }
         
-        if ((_GlideRoot.environment.aaSample == 8) && /* 8xaa */ (gc->chipCount > 2)) {
-          pixelformat = GR_PIXFMT_AA_8_ARGB_8888;
-        } else if ((_GlideRoot.environment.aaSample == 4) && (gc->chipCount > 1)) {
-          pixelformat = GR_PIXFMT_AA_4_ARGB_8888;
-        } else if (_GlideRoot.environment.aaSample == 2) {
-          pixelformat = GR_PIXFMT_AA_2_ARGB_8888;
-        } else {
-          pixelformat = GR_PIXFMT_ARGB_8888;
+        /* [retro3dfx SLIAA-GUARD] the sample count is h5SliAaForcedSample()
+         * (minihwc/h5sliaa.h): 8 needs more than 2 chips, 4 more than 1 */
+        switch (h5SliAaForcedSample(_GlideRoot.environment.aaSample, gc->chipCount)) {
+        case 8:  pixelformat = GR_PIXFMT_AA_8_ARGB_8888; break;     /* 8xaa */
+        case 4:  pixelformat = GR_PIXFMT_AA_4_ARGB_8888; break;
+        case 2:  pixelformat = GR_PIXFMT_AA_2_ARGB_8888; break;
+        default: pixelformat = GR_PIXFMT_ARGB_8888; break;
         }
       } else if (_GlideRoot.environment.outputBpp == 15 || pixelformat == GR_PIXFMT_ARGB_1555) {
-        if ((_GlideRoot.environment.aaSample == 8) && /* 8xaa */ (gc->chipCount > 2)) {
-          pixelformat = GR_PIXFMT_AA_8_ARGB_1555;
-        } else if ((_GlideRoot.environment.aaSample == 4) && (gc->chipCount > 1)) {
-          pixelformat = GR_PIXFMT_AA_4_ARGB_1555;
-        } else if (_GlideRoot.environment.aaSample == 2) {
-          pixelformat = GR_PIXFMT_AA_2_ARGB_1555;
-        } else {
-          pixelformat = GR_PIXFMT_ARGB_1555;
+        switch (h5SliAaForcedSample(_GlideRoot.environment.aaSample, gc->chipCount)) {
+        case 8:  pixelformat = GR_PIXFMT_AA_8_ARGB_1555; break;     /* 8xaa */
+        case 4:  pixelformat = GR_PIXFMT_AA_4_ARGB_1555; break;
+        case 2:  pixelformat = GR_PIXFMT_AA_2_ARGB_1555; break;
+        default: pixelformat = GR_PIXFMT_ARGB_1555; break;
         }
       } else if (pixelformat == GR_PIXFMT_RGB_565) {
-        if ((_GlideRoot.environment.aaSample == 8) && /* 8xaa */ (gc->chipCount > 2)) {
-          pixelformat = GR_PIXFMT_AA_8_RGB_565;
-        } else if ((_GlideRoot.environment.aaSample == 4) && (gc->chipCount > 1)) {
-          pixelformat = GR_PIXFMT_AA_4_RGB_565;
-        } else if (_GlideRoot.environment.aaSample == 2) {
-          pixelformat = GR_PIXFMT_AA_2_RGB_565;
-        } else {
-          pixelformat = GR_PIXFMT_RGB_565;
+        switch (h5SliAaForcedSample(_GlideRoot.environment.aaSample, gc->chipCount)) {
+        case 8:  pixelformat = GR_PIXFMT_AA_8_RGB_565; break;     /* 8xaa */
+        case 4:  pixelformat = GR_PIXFMT_AA_4_RGB_565; break;
+        case 2:  pixelformat = GR_PIXFMT_AA_2_RGB_565; break;
+        default: pixelformat = GR_PIXFMT_RGB_565; break;
         }
       }
     }
@@ -1794,103 +1787,26 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
 
 #else
 
-    switch( gc->chipCount ) {
-    case 4:
-      switch( gc->grPixelSample ) {
-      case 8:
-        gc->sliCount         = 1;
-        gc->grSamplesPerChip = 2;
-        gc->sampleOffsetIndex = 9;
-        break;
-        
-      case 4:
-        gc->sliCount         = 1;   /*no sli, 1 sample per chip */
-        gc->grSamplesPerChip = 1;
-        gc->sampleOffsetIndex = 8;
-        break;
-
-      case 2:
-        if(!_GlideRoot.environment.forceOldAA) {
-          gc->grSamplesPerChip	= 1;  //2 way SLI, 1 sample per SLI unit
-          gc->sliCount          = 2;
-          gc->sampleOffsetIndex = 7;
-          /* In this mode I think the video filter still works... */
+    /* [retro3dfx SLIAA-GUARD] upstream's per-board switch, row for row, is
+     * h5SliAaLayout() (minihwc/h5sliaa.h). Where it assigns nothing (2 chips
+     * with 8 samples, 1 chip with 4 or 8) the fields stay as they were, as
+     * upstream's switch left them. */
+    {
+      h5SliAaLayoutT lay;
+      if (h5SliAaLayout(gc->chipCount, gc->grPixelSample,
+                        _GlideRoot.environment.forceOldAA, &lay)) {
+        gc->sliCount          = lay.sliCount;
+        gc->grSamplesPerChip  = lay.samplesPerChip;
+        gc->sampleOffsetIndex = lay.offsetIndex;
+        /* In this mode I think the video filter still works... */
+        if (lay.filterD) {
           if(hwPixelFormat == SST_OVERLAY_PIXEL_RGB1555U) {
             hwPixelFormat = SST_OVERLAY_PIXEL_RGB1555D;
           } else if(hwPixelFormat == SST_OVERLAY_PIXEL_RGB565U) {
             hwPixelFormat = SST_OVERLAY_PIXEL_RGB565D;
           }
-        } else {
-          gc->grSamplesPerChip	= 2; /* 4 way SLI, 2 samples per SLI unit */
-          gc->sliCount          = 4; /* doesn't work yet */
-          gc->sampleOffsetIndex = 7;
-        }  
-        break;
-
-      case 1:
-        gc->sliCount         = 4;
-        gc->grSamplesPerChip = 1;
-        gc->sampleOffsetIndex = 0;
-        break;		
-      }
-      break;
-
-    case 2: 
-      switch( gc->grPixelSample ) {
-      case 4:
-        gc->sliCount         = 1;
-        gc->grSamplesPerChip = 2;
-        gc->sampleOffsetIndex = 3;
-        break;
-
-      case 2:
-        if(!_GlideRoot.environment.forceOldAA) {
-          gc->sliCount 	        = 1; /* no sli, 1 sample per chip */
-          gc->grSamplesPerChip 	= 1;
-          gc->sampleOffsetIndex = 2;
-          if(hwPixelFormat == SST_OVERLAY_PIXEL_RGB1555U) {
-            hwPixelFormat = SST_OVERLAY_PIXEL_RGB1555D;
-          } else if(hwPixelFormat == SST_OVERLAY_PIXEL_RGB565U) {
-            hwPixelFormat = SST_OVERLAY_PIXEL_RGB565D;
-          }
-        } else {
-          gc->sliCount 	        = 2; /* 2 samples per SLI pair */
-          gc->grSamplesPerChip 	= 2;
-          gc->sampleOffsetIndex = 1;
         }
-        break;
-        
-      case 1:
-        gc->sliCount         = 2;
-        gc->grSamplesPerChip = 1;
-        gc->sampleOffsetIndex = 0;
-        break;
       }
-      break;
-
-
-    case 1:
-      switch( gc->grPixelSample ) {
-      case 2:
-        gc->sliCount         = 1; 
-        gc->grSamplesPerChip = 2;
-        gc->sampleOffsetIndex = 1;
-        break;
-
-      case 1:
-        gc->sliCount         = 1;
-        gc->grSamplesPerChip = 1;
-        gc->sampleOffsetIndex = 0;
-        break;
-      }
-      break;
-
-    default:
-      gc->sliCount         = 1;
-      gc->grSamplesPerChip = 1;
-      gc->sampleOffsetIndex = 0;
-      break;
-
     }
 
 #endif
@@ -2183,6 +2099,26 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
        * SLI.
        */
       if (_GlideRoot.environment.forceSingleChip) {
+        /* [retro3dfx SLIAA-GUARD] ...but the layout above was chosen for the
+         * whole board. With AA on a board of more than two chips (cfg 1 on
+         * the V5 6000) hwcInitVideo would then name every chip in an SLI/AA
+         * request no kernel can program ({4, no SLI, 2-sample, analog}: .124
+         * froze on AmigaMerlin's kernel and on ours). Refused here, before
+         * any buffer, mode set or escape. h5SliAaSingleChipOk() says why
+         * refusing beats moving this ahead of the layout. */
+        if (!h5SliAaSingleChipOk(gc->bInfo->pciInfo.numChips,
+                                 _GlideRoot.environment.forceSingleChip,
+                                 gc->grPixelSample)) {
+          hwcTrace("winopen: REFUSED - single chip with AA on a multi-chip board "
+                   "(reg=numChips val=pixelSample)",
+                   gc->bInfo->pciInfo.numChips, gc->grPixelSample);
+          GDBG_INFO(gc->myLevel, "%s: single chip with %d-sample AA on a %d-chip board - refused\n",
+                    FN_NAME, gc->grPixelSample, gc->bInfo->pciInfo.numChips);
+          GrErrorCallback("grSstWinOpen: SSTH3_SLI_AA_CONFIGURATION=1 (single chip with AA) "
+                          "is not supported on a board of more than two chips - "
+                          "use 3 or 6 (2-sample AA) or 7 (4-sample AA)", FXFALSE);
+          return 0;
+        }
         gc->sliCount = 1 ;
         gc->chipCount = 1 ;
       }
@@ -2356,6 +2292,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     bInfo->h3pixelSample     = gc->grPixelSample;
     bInfo->h3nwaySli         = gc->sliCount ;
     bInfo->h3sliBandHeight   = 1L << gc->sliBandHeight; /* KCD: hwc buffer allocation needs this */
+    bInfo->h3chipsDriven     = gc->chipCount;   /* [retro3dfx SLIAA-GUARD] */
 
     gc->colTiled = gc->auxTiled = FXTRUE ; /* AJB- grBufferClear needs to know this */
 
