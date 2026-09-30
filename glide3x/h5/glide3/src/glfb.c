@@ -1319,6 +1319,30 @@ GR_ENTRY(grLfbConstantDepth, void, (FxU32 depth))
 static FxU32 slaveBaseSize;
 #endif
 
+/* [retro3dfx AA-TRACE 2026-09-30] AA WRITE locks, traced at level 2. With
+ * one SLI unit (4x, 8x) an unlock writes no sliCtrl, so nothing showed that an
+ * LFB write happened at all - and the 8x freeze on .124 fell in the ~110 ms
+ * after the open in which the ICD takes its first write lock. Capped, so a
+ * long clean run cannot fill the disk. */
+#define TR_AA_LFB_MAX 20000
+static int trAaLfbLines;
+static FxBool
+_grTrAaLfb(void)
+{
+#ifdef FX_GLIDE_NAPALM
+  GR_DCL_GC;
+  if (hwcTraceLevel() < 2 || !gc || gc->grPixelSample < 2)
+    return FXFALSE;
+  if (trAaLfbLines >= TR_AA_LFB_MAX)
+    return FXFALSE;
+  if (++trAaLfbLines == TR_AA_LFB_MAX)
+    hwcTrace("lfb AA write: trace budget spent - no more lfb AA lines", TR_AA_LFB_MAX, 0);
+  return FXTRUE;
+#else
+  return FXFALSE;
+#endif
+}
+
 static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer, 
                             GrLfbWriteMode_t writeMode, GrOriginLocation_t origin, 
                             FxBool pixelPipeline, GrLfbInfo_t *info)
@@ -1362,6 +1386,9 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
               gc->chipCount);
     GR_RETURN(FXFALSE);
   }
+  if ((type & ~GR_LFB_NOIDLE) == GR_LFB_WRITE_ONLY && _grTrAaLfb())
+    hwcTrace("lfb lock: AA WRITE (reg=buffer val=writeMode<<16|origin<<8|pipeline)", buffer,
+             ((FxU32) writeMode << 16) | ((FxU32) origin << 8) | (pixelPipeline ? 1 : 0));
   /* works only for minihwc with env FX_GLIDE_A0_READ_ABORT set. unused for linhwc. */
   /* [retro3dfx AA-TRACE] read locks only: the AA LFB read path. The steps
    * below are FIFO writes and status polls; the read itself is traced per
@@ -1874,6 +1901,10 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
 #ifdef FX_GLIDE_NAPALM
         /* works only for minihwc with env FX_GLIDE_A0_READ_ABORT set. unused for linhwc. */
         if(gc->sliCount > 1 && type == GR_LFB_READ_ONLY) hwcSLIReadEnable(gc->bInfo);
+        if (type == GR_LFB_WRITE_ONLY && _grTrAaLfb())
+          hwcTrace("lfb lock: AA WRITE granted, lfbPtr - rawLfb / strideInBytes",
+                   (FxU32) ((unsigned long) info->lfbPtr - (unsigned long) gc->rawLfb),
+                   info->strideInBytes);
         if (type == GR_LFB_READ_ONLY && hwcTraceOn()) {
           hwcTrace("lfb lock: lfbPtr - rawLfb / strideInBytes",
                    (FxU32) ((unsigned long) info->lfbPtr - (unsigned long) gc->rawLfb),
@@ -2032,6 +2063,8 @@ static FxBool _grLfbUnlock (GrLock_t type, GrBuffer_t buffer)
   GDBG_INFO_MORE(gc->myLevel,"(%d, %d)\n", type, buffer);
   
   type = type & ~(GR_LFB_NOIDLE);
+  if (type == GR_LFB_WRITE_ONLY && _grTrAaLfb())
+    hwcTrace("lfb unlock: AA WRITE (reg=buffer)", buffer, 0);
   
   GR_CHECK_COMPATABILITY(FN_NAME, 
                          type != GR_LFB_WRITE_ONLY &&

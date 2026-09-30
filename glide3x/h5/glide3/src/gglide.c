@@ -5308,6 +5308,17 @@ GR_EXT_ENTRY(grTBufferWriteMaskExt, void , (FxU32 tmask) )
   FxU32 chipIndex, chipEnList, chipaamode[4];
   GR_BEGIN_NOFIFOCHECK("grTBufferWriteMaskExt",85);
   GDBG_INFO_MORE(gc->myLevel, "(0x%x)\n", tmask);
+  /* [retro3dfx AA-TRACE 2026-09-30] level 2, AA, the first 64 calls: the one
+   * per-chip FIFO batch (chipMask + buffer addresses) in the 8x window */
+  {
+    static int trTb;
+    if (hwcTraceLevel() >= 2 && gc->grPixelSample > 1 && trTb < 64) {
+      trTb++;
+      hwcTrace("tbuffer mask (reg=mask val=sliCount<<16|samplesPerChip<<8|2ndbuf)", tmask,
+               ((FxU32) gc->sliCount << 16) | ((FxU32) gc->grSamplesPerChip << 8) |
+               (gc->enableSecondaryBuffer ? 1 : 0));
+    }
+  }
 
   /* the current mask will be stored in GrState */
 
