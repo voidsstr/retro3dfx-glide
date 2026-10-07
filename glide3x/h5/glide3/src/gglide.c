@@ -5519,8 +5519,13 @@ GR_EXT_ENTRY(grTBufferWriteMaskExt, void , (FxU32 tmask) )
 
   chipEnList = 0;
 
-  /* 2 Samples Per Chip and not SLI */
-  if(gc->enableSecondaryBuffer && !gc->sliCount) {
+  /* 2 Samples Per Chip and not SLI.
+   * [retro3dfx] "not SLI" is sliCount <= 1, as every other sliCount test in
+   * Glide reads it (glfb.c, gsst.c: sliCount > 1 = SLI). 3dfx's !gc->sliCount
+   * is never true once a window is open - winopen sets 1 without SLI - so the
+   * two non-SLI mappings below were dead and 8x on four chips took the SLI
+   * mapping (chips 2/3 given samples 0/1 again). */
+  if(gc->enableSecondaryBuffer && gc->sliCount <= 1) {
     /*
      Chip 0 = Samples 0 & 1
      Chip 1 = Samples 2 & 3
@@ -5532,8 +5537,8 @@ GR_EXT_ENTRY(grTBufferWriteMaskExt, void , (FxU32 tmask) )
     chipaamode[2] = ((tmask>>4) & 1) | (((tmask>>5) & 1) << 1);
     chipaamode[3] = ((tmask>>6) & 1) | (((tmask>>7) & 1) << 1);
   }
-  /* 1 Sample per chip and not SLI */
-  else if(!gc->sliCount) {
+  /* 1 Sample per chip and not SLI ([retro3dfx] sliCount <= 1, above) */
+  else if(gc->sliCount <= 1) {
     /*
      Chip 0 = Sample 0
      Chip 1 = Sample 1
