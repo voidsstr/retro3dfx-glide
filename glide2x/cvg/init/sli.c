@@ -38,6 +38,7 @@
 #include <fxdll.h>
 #include <sst1vid.h>
 #include <sst1init.h>
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 /*
 ** sst1InitSli():
@@ -48,6 +49,7 @@
 */
 FX_EXPORT FxBool FX_CSTYLE sst1InitSli(FxU32 *sstbase0, FxU32 *sstbase1)
 {
+    V2TRACE("sst1InitSli");
     FxU32 j, n, MasterPhysAddr, cntr;
     SstRegs *sstMaster = (SstRegs *) sstbase0;
     SstRegs *sstSlave = (SstRegs *) sstbase1;
@@ -709,6 +711,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitShutdownSli(FxU32 *sstbase)
 */
 FX_ENTRY FxU32 FX_CALL sst1InitSliDetect(FxU32 *sstbase)
 {
+    V2TRACE("sst1InitSliDetect");
     FxU32 sliDetected;
     const char * envp;
     

@@ -107,13 +107,18 @@ FX_ENTRY FxBool FX_CALL fxHalVsync(SstRegs *sst);
 FX_ENTRY FxBool FX_CALL fxHalVsyncNot(SstRegs *sst);
 
 
-	#define GET8(s) s
-	#define GET16(s) s
-	#define GET(s) s
-	#define SET8(d,s) d = s
-	#define SET16(d,s) d = s
-	#define SET(d,s) d = s
-	#define SETF(d,s) (*(float *)&(d)) = s
+	/* [retro3dfx voodoo2] every hardware access is volatile. These were
+	 * plain lvalues: correct under 3dfx's 1998 MSVC, which never cached
+	 * or merged memory accesses across calls, and wrong under gcc -O2,
+	 * which may read a register once and keep the value, or drop the
+	 * first of two writes to the same register. */
+	#define GET8(s) (*(volatile FxU8 *)&(s))
+	#define GET16(s) (*(volatile FxU16 *)&(s))
+	#define GET(s) (*(volatile FxU32 *)&(s))
+	#define SET8(d,s) (*(volatile FxU8 *)&(d)) = (s)
+	#define SET16(d,s) (*(volatile FxU16 *)&(d)) = (s)
+	#define SET(d,s) (*(volatile FxU32 *)&(d)) = (s)
+	#define SETF(d,s) (*(volatile float *)&(d)) = (s)
 
 //---------------------------------------------------------------------------
 // internal HAL stuff not meant for external use

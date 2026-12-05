@@ -30,6 +30,7 @@
 #include <fxmemmap.h>
 #include "fxpci.h"
 #include "pcilib.h"
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 #if (GLIDE_PLATFORM & GLIDE_OS_UNIX)
 #include "fxlinux.h"
 #endif
@@ -460,9 +461,12 @@ pciOpen( void )
   
   busDetected = FXFALSE;
   if (pciHwcCallbacks.doHW) {
+    V2TRACE("pciOpen: pciPlatformInit");
     if (!pciPlatformInit() ||
-        (gCurPlatformIO == NULL) ||
-        !pciInitializeDDio()) return FXFALSE;
+        (gCurPlatformIO == NULL)) { V2TRACE("  platform init FAILED"); return FXFALSE; }
+    V2TRACE("  pciInitializeDDio");
+    if (!pciInitializeDDio()) { V2TRACE("  DDio FAILED err %ld", (long)pciErrorCode); return FXFALSE; }
+    V2TRACE("  scanning bus");
   }
   /*
   **      Scan All PCI device numbers
@@ -749,6 +753,7 @@ pciMapCardMulti(FxU32 vendorID, FxU32 deviceID,
      *   device_number[5:12]  = bus
      *   device_number[13:15] = function 
      */
+    V2TRACE("pciMapCardMulti: dev %08lx BAR%lu phys %08lx len %08lx", (unsigned long)*devNum, (unsigned long)addressNum, (unsigned long)physAddress, (unsigned long)length);
     if (!pciMapPhysicalDeviceToLinear(&virtAddress, 
                                       ((*devNum >> 5UL) & 0xFFUL), physAddress,                                     
                                       (FxU32*) &length)) {

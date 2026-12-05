@@ -40,6 +40,7 @@
 #include <fxdll.h>
 #include <sst1vid.h>
 #include <sst1init.h>
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 #include "canopus.h"
 
@@ -266,12 +267,26 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitIdleFBINoNOP(FxU32 *sstbase)
 
     // ISET(sst->nopCMD, 0x0);
     cntr = 0;
-    while(1) {
-        if(!(sst1InitReturnStatus(sstbase) & SST_FBI_BUSY)) {
-            if(++cntr > 5)
-                break;
-        } else
-            cntr = 0;
+    {
+        /* [retro3dfx voodoo2] BOUNDED. 3dfx's loop was while(1): a chip that
+         * never reports idle - or a mapping that reads 0xffffffff - hung the
+         * calling game forever (seen on .243, 2026-12-05, in
+         * sst1InitDacDetect). ~1M status reads is well over a second on any
+         * PCI bus; a real idle takes microseconds. */
+        FxU32 spins = 0, st = 0;
+        while(1) {
+            st = sst1InitReturnStatus(sstbase);
+            if(!(st & SST_FBI_BUSY)) {
+                if(++cntr > 5)
+                    break;
+            } else
+                cntr = 0;
+            if(++spins > 0x100000) {
+                V2TRACE("sst1InitIdleFBINoNOP: WEDGED, status %08lx after %lu reads - giving up",
+                        (unsigned long)st, (unsigned long)spins);
+                return(FXFALSE);
+            }
+        }
     }
     return(FXTRUE);
 }
@@ -368,6 +383,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitVgaPassCtrl(FxU32 *sstbase, FxU32 enable)
 */
 FX_EXPORT FxBool FX_CSTYLE sst1InitResetTmus(FxU32 *sstbase)
 {
+    V2TRACE("sst1InitResetTmus");
   volatile int delay;
   SstRegs *sst = (SstRegs *) sstbase;
   FxU32 allowTexturing = (GETENV(("SSTV2_TEXMAP_DISABLE"))) ? 0 : 1;
@@ -539,8 +555,9 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitResetFbi(FxU32 *sstbase)
 #ifdef SET
 #undef SET
 #endif
-#define GET(s)       (*s)
-#define SET(d, s)    ((*d) = s)
+/* [retro3dfx voodoo2] volatile: see sst1init.h P6FENCE */
+#define GET(s)       (*(volatile FxU32 *)(s))
+#define SET(d, s)    ((*(volatile FxU32 *)(d)) = s)
 #endif /* !SET_BSWAP */
 
 /*
@@ -610,6 +627,7 @@ FX_EXPORT FxU32 FX_CSTYLE sst1InitRead32(FxU32 *addr)
 FX_ENTRY FxBool FX_CALL sst1InitCmdFifo(FxU32 *sstbase, FxBool enable, 
   FxU32 *virtAddrStart, FxU32 *memAddrStart, FxU32 *size, FxSet32Proc set32Proc)
 {
+    V2TRACE("sst1InitCmdFifo");
     SstRegs *sst = (SstRegs *) sstbase;
     FxU32 fbiInit, fifoStart, fifoSize;
     FxBool directExec = (GETENV(("SSTV2_CMDFIFO_DIRECT"))) ? FXTRUE : FXFALSE;

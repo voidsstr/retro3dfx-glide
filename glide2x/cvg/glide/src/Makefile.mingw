@@ -253,6 +253,7 @@ GLIDE_OBJECTS += \
 	$(FX_GLIDE_SW)/newpci/pcilib/fxvxd.o \
 	$(FX_GLIDE_SW)/newpci/pcilib/fxnt.o \
 	$(FX_GLIDE_SW)/newpci/pcilib/fxmsr.o \
+	../../init/p5math.o \
 	../../init/canopus.o \
 	../../init/dac.o \
 	../../init/gamma.o \
@@ -326,11 +327,19 @@ xdrawtri.o: xdrawtri.asm
 
 $(GLIDE_OBJECTS): fxinline.h fxgasm.h
 
+# [retro3dfx voodoo2] FXGASM_CROSS=1: derive the asm offsets from the TARGET
+# compiler (fxgasm_cross.sh) instead of running fxgasm.exe on a 64-bit host,
+# where every GC offset xdraw2.asm reads comes out wrong. Required for USE_X86=1.
+ifeq ($(FXGASM_CROSS),1)
+fxinline.h fxgasm.h &: fxgasm.c fxgasm_cross.sh
+	sh fxgasm_cross.sh "$(CC)" "$(CFLAGS)"
+else
 fxinline.h: fxgasm.exe
 	./$< -inline > $@
 
 fxgasm.h: fxgasm.exe
 	./$< -hex > $@
+endif
 
 fxgasm.exe: fxgasm.c
 	$(HOST_CC) -o $@ $(HOST_CFLAGS) $<

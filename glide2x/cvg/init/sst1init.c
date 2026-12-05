@@ -164,6 +164,27 @@
 #include <sst1init.h>
 #include "rcver.h"
 
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
+
+/* [retro3dfx voodoo2] does this CPU have MTRRs? CPUID.1:EDX bit 12. A CPU
+ * without CPUID (EFLAGS.ID cannot toggle: a 486) has none either. */
+static FxBool sst1InitCpuHasMtrr(void)
+{
+#if defined(__GNUC__) && defined(__i386__)
+  FxU32 f0, f1, edx = 0;
+  __asm__ __volatile__ ("pushfl\n\tpopl %0\n\tmovl %0, %1\n\t"
+                        "xorl $0x200000, %0\n\tpushl %0\n\tpopfl\n\t"
+                        "pushfl\n\tpopl %0\n\tpushl %1\n\tpopfl"
+                        : "=&r" (f0), "=&r" (f1));
+  if (((f0 ^ f1) & 0x200000) == 0) return FXFALSE;
+  __asm__ __volatile__ ("pushl %%ebx\n\tcpuid\n\tpopl %%ebx"
+                        : "=d" (edx) : "a" (1) : "ecx");
+  return (edx & (1UL << 12)) ? FXTRUE : FXFALSE;
+#else
+  return FXTRUE; /* other compilers: 3dfx's original behaviour */
+#endif
+}
+
 #ifdef __WIN32__
 #include <windows.h>
 #endif
@@ -212,7 +233,9 @@ FX_EXPORT FxU32 * FX_CSTYLE sst1InitMapBoardDirect(FxU32 BoardNumber,
     // PCI library is closed by pciClose() call in sst1InitShutdown().
     // 
     // NB: It is safe to do this even if we never called pciClose.
+    V2TRACE("sst1InitMapBoard(%lu): pciOpen", (unsigned long)BoardNumber);
     pciOpen();
+    V2TRACE("  pciOpen done");
 #endif
 
     /* NB: firstTime does not get cleared until we actually find a
@@ -228,6 +251,7 @@ FX_EXPORT FxU32 * FX_CSTYLE sst1InitMapBoardDirect(FxU32 BoardNumber,
     if(firstTime) {
       // Find "voodoo2.ini" file if it exists...
       sst1InitUseVoodooFile = sst1InitVoodooFile();
+      V2TRACE("  voodoo2.ini: %d", (int)sst1InitUseVoodooFile);
       
       envp = GETENV(("SSTV2_NOREMAP"));
       if(envp && (SSCANF(envp, "%i", &i) == 1) )
@@ -236,10 +260,15 @@ FX_EXPORT FxU32 * FX_CSTYLE sst1InitMapBoardDirect(FxU32 BoardNumber,
         sstv2_noremap = 0;
 #if !macintosh && !__linux__
       if (!sstv2_noremap) {
+        V2TRACE("  fxremap");
         fxremap(); /* remap single board SLI */
+        V2TRACE("  fxremap done");
       }
 #endif
-      if(!(boardsInSystem = sst1InitNumBoardsInSystem())) {
+      V2TRACE("  sst1InitNumBoardsInSystem");
+      boardsInSystem = sst1InitNumBoardsInSystem();
+      V2TRACE("  boardsInSystem %lu", (unsigned long)boardsInSystem);
+      if(!boardsInSystem) {
         firstTime = FXTRUE;
         return(NULL);
       }
@@ -297,8 +326,10 @@ FX_EXPORT FxU32 * FX_CSTYLE sst1InitMapBoardDirect(FxU32 BoardNumber,
         // Map all boards in the system
         // Check that scanline interleaving is not enabled...
         for(j = boardLoopStart; j != (FxU32)boardLoopStop; j += boardLoopInc) {
+            V2TRACE("  pciMapCardMulti(board %lu)", (unsigned long)j);
             sstbase = pciMapCardMulti(vendorID, deviceID, sizeOfCard,
                                       &sst1InitDeviceNumber, j, 0);
+            V2TRACE("  -> %08lx dev %08lx", (unsigned long)sstbase, (unsigned long)sst1InitDeviceNumber);
             if(sstbase) {
                 sst1BoardInfo[index].virtAddr[0] = (SstRegs *) sstbase;
                 PCICFG_RD(PCI_BASE_ADDRESS_0, sst1BoardInfo[index].physAddr[0]);
@@ -420,6 +451,7 @@ FX_EXPORT FxU32 * FX_CSTYLE sst1InitMapBoardDirect(FxU32 BoardNumber,
 */
 FX_EXPORT FxBool FX_CSTYLE sst1InitRegisters(FxU32 *sstbase)
 {
+    V2TRACE("sst1InitRegisters");
     FxU32 n, tf_fifo_thresh;
     FxU32 ft_clkdel, tf0_clkdel, tf1_clkdel, tf2_clkdel;
     sst1ClkTimingStruct sstGrxClk;
@@ -856,6 +888,7 @@ FX_EXPORT void FX_CSTYLE sst1InitRenderingRegisters(FxU32 *sstbase)
 */
 FX_EXPORT FxBool FX_CSTYLE sst1InitShutdown(FxU32 *sstbase)
 {
+    V2TRACE("sst1InitShutdown");
     SstRegs *sstMaster = (SstRegs *) sstbase;
     SstRegs *sstSlave;
     SstRegs *sstPtr;
@@ -1109,6 +1142,7 @@ void sst1InitClearBoardInfo(void)
 */
 FX_ENTRY FxU32 FX_CSTYLE sst1InitNumBoardsInSystem(void)
 {
+    V2TRACE("sst1InitNumBoardsInSystem");
     FxU32 vendorID = _3DFX_PCI_ID;     // 3Dfx Vendor ID
     FxU32 deviceID;                    // 0x0002 - Find Voodoo2 boards ( 0xFFFF - Find any 3Dfx board)
     FxU32 j, n;
@@ -1146,6 +1180,15 @@ sst1InitCaching(FxU32* sstBase, FxBool enableP)
   FxBool retVal = sst1InitCheckBoard(sstBase);
 
   if (!retVal) return FXFALSE;
+
+  /* [retro3dfx voodoo2] MTRRs exist only where CPUID says so (P6/K7
+   * class). On a P5 (.243, P54C) pciFindMTRRMatch reads MSRs that do not
+   * exist. 3dfx had a family>=6 test at the call site (gpci.c) and
+   * commented it out; decide here, where every caller passes through. */
+  if (enableP && !sst1InitCpuHasMtrr()) {
+    V2TRACE("  sst1InitCaching: CPU has no MTRRs - skipped");
+    enableP = FXFALSE;
+  }
 
   if (enableP && (GETENV("SSTV2_IGNORE_CACHING") == NULL)) {
     FxU32 physAddr;

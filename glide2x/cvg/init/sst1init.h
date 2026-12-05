@@ -141,8 +141,13 @@ p6Fence(void);
 #elif defined(macintosh) && __POWERPC__ && defined(__MWERKS__)
 #  define P6FENCE __eieio()
 #elif defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
-#  define P6FENCE asm("xchg %%eax,%0" : /*outputs*/ : "m" (p6FenceVar) : \
-					"eax");
+/* [retro3dfx voodoo2] volatile + "memory": without them gcc treats the fence
+ * as a pure, movable statement and hoists hardware register reads across it
+ * - the status poll in sst1InitIdleFBINoNOP read the chip ONCE and spun on
+ * the cached value forever (.243, 2026-12-05). 3dfx's MSVC never moved code
+ * across an _asm block; gcc needs to be told. */
+#  define P6FENCE __asm__ __volatile__ ("xchg %%eax,%0" : "+m" (p6FenceVar) : : \
+					"eax", "memory");
 #elif defined(__GNUC__) && defined(__ia64__)
 # define P6FENCE asm volatile ("mf.a" ::: "memory");
 #elif defined(__GNUC__) && defined(__alpha__)

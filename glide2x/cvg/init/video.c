@@ -39,6 +39,7 @@
 #define SST1INIT_VIDEO_ALLOCATE // allocate data structures for video timing
 #include <sst1vid.h>
 #include <sst1init.h>
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 #ifdef H3D
 #include <h3dglide.h>
@@ -58,6 +59,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitVideo(FxU32 *sstbase,
   GrScreenResolution_t screenResolution, GrScreenRefresh_t screenRefresh,
   void *placeHolder)
 {
+    V2TRACE("sst1InitVideo");
     FxU32 memSizeInPages;
     sst1VideoTimingStruct *videoTiming;
     FxU32 colorBuffs, auxBuffs;
@@ -117,6 +119,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitVideoBuffers(FxU32 *sstbase,
   FxU32 nColorBuffs, FxU32 nAuxBuffs, sst1VideoTimingStruct *altVideoTiming,
   FxBool switchPassThru)
 {
+    V2TRACE("sst1InitVideoBuffers");
     FxU32 n, vtmp;
     SstRegs *sst = (SstRegs *) sstbase;
     sst1VideoTimingStruct *sstVideoRez;
@@ -902,6 +905,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitSetVidClk(FxU32 *sstbase, float vidClkFreq)
 FX_EXPORT FxBool FX_CSTYLE sst1InitSetGrxClk(FxU32 *sstbase,
                                              sst1ClkTimingStruct *sstGrxClk)
 {
+    V2TRACE("sst1InitSetGrxClk");
     FxBool retVal = FXFALSE;
     int helper = (GETENV(("SSTV2_DEBUGDAC"))) ? 1 : 0;
     SstRegs *sst = (SstRegs *) sstbase;
