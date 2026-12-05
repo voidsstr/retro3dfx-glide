@@ -487,9 +487,19 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitVideoBuffers(FxU32 *sstbase,
             if(envp && (SSCANF(envp, "%i", &vtmp) == 1)) {
                 INIT_PRINTF(("sst1InitVideo(): Setting Video Filtering Treshold to 0x%x...\n", vtmp));
                 ISET(sst->videoFilterRgbThreshold, vtmp);
-            } else
-                // ISET(sst->videoFilterRgbThreshold, 0x180c18);
-                ISET(sst->videoFilterRgbThreshold, 0x080408);
+            } else {
+                /* [retro3dfx voodoo2] 0x180c18, 3dfx's own alternative (it
+                 * sat commented out here), instead of 0x080408. The filter
+                 * blends neighbours only when they differ by less than the
+                 * threshold, and one RGB565 dither step is exactly 8/4/8 in
+                 * 8-bit terms - so 0x080408 sits ON the dither step and, with
+                 * a strict compare, leaves the dither grain unfiltered (the
+                 * "grainy" Quake II / SiN on .243, 2026-12-05). 3 steps
+                 * smooths dither and shallow gradients and still leaves real
+                 * texture edges alone. SSTV2_VIDEO_FILTER_THRESHOLD overrides. */
+                V2TRACE("  video filter threshold 0x180c18 (default)");
+                ISET(sst->videoFilterRgbThreshold, 0x180c18);
+            }
         } else
             INIT_PRINTF(("sst1InitVideo(): Disabling Video Filtering...\n"));
     }

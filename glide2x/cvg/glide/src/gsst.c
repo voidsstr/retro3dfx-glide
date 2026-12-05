@@ -344,6 +344,7 @@
 #include <fxdll.h>
 #include <glide.h>
 #include "fxglide.h"
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 #include "fxsplash.h"
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
@@ -1680,6 +1681,7 @@ GR_ENTRY(grSstWinClose, void, (void))
 #define FN_NAME "grSstWinClose"
   GR_BEGIN_NOFIFOCHECK("grSstWinClose", 80);
   GDBG_INFO_MORE(gc->myLevel,"()\n");
+  V2TRACE("grSstWinClose (open %d)", gc ? (int)gc->open : -1);
 
   if ((gc != NULL) && gc->open) {
 #if GLIDE_INIT_HAL

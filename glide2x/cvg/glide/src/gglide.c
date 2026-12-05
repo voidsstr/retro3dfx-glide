@@ -169,6 +169,7 @@
 #include <glide.h>
 
 #include "fxglide.h"
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 #include "fxinline.h"
 
 #if GLIDE_HW_TRI_SETUP
@@ -1691,6 +1692,7 @@ GR_ENTRY(grFogTable, void, (const GrFog_t fogtable[]))
 
 GR_ENTRY(grGlideShutdown, void, (void))
 {
+  V2TRACE("grGlideShutdown (initialized %d)", (int)_GlideRoot.initialized);
   _GlideRoot.windowsInit = FXFALSE;
 
   if (!_GlideRoot.initialized) return;  /* never made it thru startup */
@@ -1743,6 +1745,7 @@ GR_ENTRY(grGlideShutdown, void, (void))
   }
 
   _GlideRoot.initialized = FXFALSE;
+  V2TRACE("  grGlideShutdown done");
 } /* grGlideShutdown */
 
 

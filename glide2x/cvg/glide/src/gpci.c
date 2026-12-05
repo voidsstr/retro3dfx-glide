@@ -346,8 +346,11 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   switch( ul_reason_for_call ) {
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
+    V2TRACE("DllMain: PROCESS_DETACH (process exit %d)", lpReserved != NULL);
     grGlideShutdown();
+    V2TRACE("  pciClose");
     pciClose();
+    V2TRACE("  detach done");
     break;
   case DLL_PROCESS_ATTACH:
     if (!pciOpen()) {
