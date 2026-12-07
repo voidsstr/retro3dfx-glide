@@ -57,6 +57,38 @@ initThreadStorage( void )
     /* pray the index is lower than 64 -- TLS_MINIMUM_AVAILABLE = 64 */
     if (_GlideRoot.tlsIndex >= TLS_MINIMUM_AVAILABLE)
       GrErrorCallback( "initThreadStorage:  TLS index higher than 64.", FXTRUE );
+
+    /* [retro3dfx TLS64-GUARD] The two checks above only REPORT. The default
+     * callback then exits, but a caller may install one that returns - our
+     * MesaFX ICD does (fxapi.c fxGlideErrorCallback logs and carries on, so a
+     * failed init fails the GL context instead of hanging on a MessageBox
+     * nobody can see) - and Glide then went on with the index regardless:
+     *  - no index at all (TLS_OUT_OF_INDEXES): every GR_DCL_GC reads NULL,
+     *    and grGlideInit's own _grResetTriStats() writes through it;
+     *  - an index >= 64 in the asm build (GL_X86): xdrawtri.asm and
+     *    xdraw3.asm fetch the GC as [fs:18h] + tlsOffset (xos.inc keeps its
+     *    own USE_STANDARD_TLS_FUNC 0), but TEB+0xE10 holds only the 64 inline
+     *    TlsSlots - slot 64 and up live behind TlsExpansionSlots on 2000/XP -
+     *    so that read lands past the array and the first triangle jumps
+     *    through garbage. The C build is not affected: its GR_DCL_GC is
+     *    TlsGetValue (fxglide.h getThreadValueFast), right for any index.
+     * Either way Glide now offers no board, the honest failure it already
+     * gives when it finds none: grGlideInit stops before grSstSelect,
+     * grSstQueryHardware and grGet(GR_NUM_BOARDS) answer 0, and the ICD
+     * fails the context cleanly. The index stays allocated until
+     * freeThreadStorage() at DLL_PROCESS_DETACH, so the slot cannot pass to
+     * another DLL while GR_DCL_GC still names it. */
+    if (_GlideRoot.tlsIndex == TLS_OUT_OF_INDEXES) {
+      _GlideRoot.hwConfig.num_sst = 0;
+      return;
+    }
+#if GL_X86 && !USE_STANDARD_TLS_FUNC
+    if (_GlideRoot.tlsIndex >= TLS_MINIMUM_AVAILABLE) {
+      GrErrorCallback( "initThreadStorage:  the asm triangle setup reads TLS slots 0-63 only - no board offered (a C triangle setup build takes any index).", FXTRUE );
+      _GlideRoot.hwConfig.num_sst = 0;
+      return;
+    }
+#endif
 #if !USE_STANDARD_TLS_FUNC
     if (hwcIsOSWin9x()) {
       _GlideRoot.tlsOffset = W95_TLS_INDEX_TO_OFFSET(_GlideRoot.tlsIndex);
