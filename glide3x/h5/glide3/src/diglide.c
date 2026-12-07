@@ -367,6 +367,13 @@ GR_DIENTRY(grGlideInit, void, (void))
      * However, doing so provoke problems so it is done here instead.
      */
     initThreadStorage();
+    /* [retro3dfx TLS64-GUARD] initThreadStorage() withdraws every board when
+     * this build cannot use the TLS index it was given (gthread.c). Stop here
+     * as for no board at all: grSstSelect and _grResetTriStats below would
+     * otherwise run on that index. */
+    if (!_GlideRoot.hwConfig.num_sst) {
+      return;
+    }
     initCriticalSection();
     
     /* NB: We need to select the default device here so that grGetXXX
