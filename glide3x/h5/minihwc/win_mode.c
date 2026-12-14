@@ -19,6 +19,7 @@
 */
 
 #include <stdio.h>
+#include <stdlib.h>  /* [retro3dfx SAMEMODE-TRUECOLOR] getenv, atoi */
 #include <3dfx.h>
 #include <gdebug.h>
 #ifndef WIN32_LEAN_AND_MEAN
@@ -149,6 +150,50 @@ msgEnumDisplayModes(HRESULT hResult)
 
 } /* msgEnumDisplayModes */
 
+/* [retro3dfx SAMEMODE-TRUECOLOR] (2026-12-14) The depth to ask DirectDraw
+ * for when Glide's resolution equals the SAVED desktop's - the "DDraw
+ * communication hack" below. 3dfx asked for 8 bpp there, so that the
+ * restore at close is a real mode change. On our kernel pair (vcr-kmd) an
+ * 8 bpp PDEV is a palette in colour-table bank 0, the bank the Glide overlay
+ * reads as a per-channel lookup: GDI applies a game's SetDeviceGammaRamp at
+ * 8 bpp through that palette, so ioquake3 at the desktop's own resolution
+ * (what FLEETRES hands a 4:3 CRT) was drawn through a 3-3-2 palette - the
+ * inverted colours on .124 (retro-agent vcr-kmd/include/vcr_palguard.h).
+ * Any depth the desktop is not at forces the same real mode change, so a
+ * TRUECOLOUR one is asked for instead: Glide's own depth when that already
+ * differs from the desktop's, else the other of 16/32 - and the PDEV then
+ * takes GDI gamma ramps through the driver's gamma hook, as id Tech 3 wants.
+ * k = 0 is the first choice; the next ones are tried when DirectDraw does not
+ * list the first, with 3dfx's 8 last; 0 = none left. FX_GLIDE_SAMEMODE_BPP
+ * = 8, 16 or 32 (process environment only, never hwcGetenv's registry
+ * fallback: a value left there would steer every Glide program on the box)
+ * forces one depth - 8 is 3dfx's original, for an A/B. */
+static FxU32
+hwcSameModeBpp(FxU32 deskBpp, FxU32 glideBpp, int k, FxU32 forced)
+{
+  FxU32 c[4];
+  int n = 0;
+
+  if (forced == 8 || forced == 16 || forced == 32)
+    return (k == 0) ? forced : 0;
+  if ((glideBpp == 16 || glideBpp == 32) && glideBpp != deskBpp)
+    c[n++] = glideBpp;
+  if (deskBpp != 16 && !(n && c[0] == 16))
+    c[n++] = 16;
+  if (deskBpp != 32 && !(n && c[0] == 32))
+    c[n++] = 32;
+  if (deskBpp != 8)
+    c[n++] = 8;
+  return (k >= 0 && k < n) ? c[k] : 0;
+}
+
+static FxU32
+sameModeForced(void)
+{
+  const char *e = getenv("FX_GLIDE_SAMEMODE_BPP");
+  return (e && *e) ? (FxU32)atoi(e) : 0;
+}
+
 FxBool 
 setVideoMode( hwcBoardInfo *bInfo, int refresh )
 {
@@ -159,6 +204,9 @@ setVideoMode( hwcBoardInfo *bInfo, int refresh )
   HRESULT hResult;
   DEVMODE devMode;
   FxU32 bpp = 16;
+  FxU32 glideBpp = 0, deskBpp = 0, forced = 0;
+  FxBool sameMode = FXFALSE;
+  int k;
   //HRESULT ddRVal;
   //DWORD style;
   EnumInfo enumInfo;
@@ -227,10 +275,20 @@ setVideoMode( hwcBoardInfo *bInfo, int refresh )
   **  an 8-bit display, and fix up vidProcCfg in the minihwc.
   */
   /* KoolSmoky - what would happen if we run from 8bpp? */
+  /* [retro3dfx SAMEMODE-TRUECOLOR] a truecolour depth the desktop is not at,
+   * not 8 bpp (hwcSameModeBpp above) */
   if ((devMode.dmPelsWidth == (FxU32) bInfo->vidInfo.xRes) &&
       (devMode.dmPelsHeight ==  (FxU32) bInfo->vidInfo.yRes)) {
-      GDBG_INFO(80, "DDraw communication hack: setting to 8bpp!\n");
-      bpp = 8;
+      glideBpp = bpp;
+      deskBpp = devMode.dmBitsPerPel;
+      forced = sameModeForced();
+      sameMode = FXTRUE;
+      bpp = hwcSameModeBpp(deskBpp, glideBpp, 0, forced);
+      if (bpp == 0)
+        bpp = glideBpp;           /* no candidate at all: Glide's own (not reached) */
+      GDBG_INFO(80, "DDraw communication hack: setting to %dbpp (desktop %dbpp)!\n", bpp, deskBpp);
+      if (hwcTraceOn())
+        hwcTrace("setVideoMode: same-mode hack depth (reg=desktop bpp val=asked bpp)", deskBpp, bpp);
   }
   
   if (bInfo->lpDD == NULL) {
@@ -316,6 +374,28 @@ setVideoMode( hwcBoardInfo *bInfo, int refresh )
   if (hResult != DD_OK) {
     GDBG_INFO(80, "Warning:  EnumDisplayModes failed due to: \n");
     msgEnumDisplayModes(hResult);
+  }
+
+  /* [retro3dfx SAMEMODE-TRUECOLOR] the same-mode depth DirectDraw does not
+   * list falls to the next one (the other truecolour depth, then 3dfx's 8);
+   * none listed keeps the first choice for the default-refresh attempt */
+  if (sameMode && !emcData.modeOK) {
+    FxU32 first = bpp;
+    for (k = 1; !emcData.modeOK; k++) {
+      FxU32 b = hwcSameModeBpp(deskBpp, glideBpp, k, forced);
+      if (b == 0)
+        break;
+      emcData.bpp = b;
+      IDirectDraw2_EnumDisplayModes(bInfo->lpDD, 0, &ddsd,
+                                    (LPVOID) &emcData, enumModesCallback);
+      if (emcData.modeOK)
+        bpp = b;
+    }
+    if (!emcData.modeOK)
+      bpp = first;
+    GDBG_INFO(80, "DDraw communication hack: %dbpp after the fallback (listed %d)\n", bpp, emcData.modeOK);
+    if (hwcTraceOn())
+      hwcTrace("setVideoMode: same-mode depth after fallback (reg=listed val=bpp)", emcData.modeOK, bpp);
   }
   
   GDBG_INFO(80, "Setting Display Mode!\n");
