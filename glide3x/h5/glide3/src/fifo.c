@@ -961,6 +961,13 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
         gcFifo->roomToEnd = gcFifo->fifoSize - FIFO_END_ADJUST;
         gcFifo->fifoRoom  = gcFifo->roomToReadPtr = gcFifo->roomToEnd - sizeof( FxU32 );
 
+#if GLIDE_STATS
+        /* [retro3dfx STATS] the pointer goes back to the start here too */
+        if (GR_STATS_ON())
+          grst_fifo_wrap(&_grStats, (grst_uptr) gcFifo->fifoPtr, 0,
+                         (grst_uptr) gcFifo->fifoStart);
+#endif
+
         /* Set initial fifo state. hw read and sw write pointers at
         * start of the fifo.
         */
@@ -1010,6 +1017,20 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
         unsigned long lastHwRead = gc->cmdTransportInfo.fifoRead;
         FxI32 roomToReadPtr = gc->cmdTransportInfo.roomToReadPtr;
         FxU32 stuckPolls = 0;   /* [retro3dfx G3] */
+#if GLIDE_STATS
+        /* [retro3dfx STATS] fifo_room_*: time the read-pointer loop below.
+         * A pass with room enough tests nothing; one about to poll the card
+         * (every chip's read pointer and status: 16 MMIO reads per poll on
+         * the 4-chip V5 6000) tests _grStatsOn once, and stOn after it. */
+        int stOn = 0;
+        grst_u64 stT0 = 0;
+        const FxU32 stChecks0 = checks;
+
+        if ((roomToReadPtr < blockSize) && GR_STATS_ON()) {
+          stOn = 1;
+          stT0 = GRST_TSC();
+        }
+#endif
         
         while (roomToReadPtr < blockSize) {
           unsigned long curReadPtr = HW_FIFO_PTR(FXTRUE);
@@ -1132,6 +1153,14 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
           lastHwRead = curReadPtr;
         }
 
+#if GLIDE_STATS
+        if (stOn)
+          grst_room_wait(&_grStats, GRST_TSC() - stT0,
+                         /* a GLIDE_DEBUG build resets checks at 1000 */
+                         (checks >= stChecks0) ? checks - stChecks0 : checks,
+                         stuckPolls > 4000000UL);
+#endif
+
         GR_ASSERT((lastHwRead >= (FxU32)gc->cmdTransportInfo.fifoStart) &&
                   (lastHwRead < (FxU32)gc->cmdTransportInfo.fifoEnd));
 
@@ -1192,6 +1221,16 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
         gc->stats.fifoWraps++;
         gc->stats.fifoWrapDepth += GR_GET(hw->cmdFifoDepth);
 #endif /* GLIDE_USE_DEBUG_FIFO */
+
+#if GLIDE_STATS
+        /* [retro3dfx STATS] fifo_bytes: bank what the pointer advanced this
+         * pass, the jump packet included (the autoBump branch stores its one
+         * dword without advancing the pointer) */
+        if (GR_STATS_ON())
+          grst_fifo_wrap(&_grStats, (grst_uptr) gc->cmdTransportInfo.fifoPtr,
+                         gc->cmdTransportInfo.autoBump ? (unsigned long) sizeof(FxU32) : 0UL,
+                         (grst_uptr) gc->cmdTransportInfo.fifoStart);
+#endif
 
         /* Reset fifo ptr to start */
         gc->cmdTransportInfo.fifoPtr = gc->cmdTransportInfo.fifoStart;

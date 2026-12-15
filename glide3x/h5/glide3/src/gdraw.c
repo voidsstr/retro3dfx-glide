@@ -232,6 +232,11 @@ GR_ENTRY(grDrawPoint, void, (const void *p))
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 90);
   GDBG_INFO_MORE(gc->myLevel, "(p = 0x%x)\n", p);
 
+#if GLIDE_STATS
+  if (GR_STATS_ON())
+    _grStats.c[GRST_POINTS]++;          /* [retro3dfx STATS] */
+#endif
+
   if (gc->state.grEnableArgs.primitive_smooth_mode & GR_AA_ORDERED_POINTS_MASK)
 	  _grAADrawPoints(GR_VTX_PTR_ARRAY, 1, (void *)&p);
   else
@@ -274,6 +279,11 @@ GR_ENTRY(grDrawLine, void, (const void *a, const void *b))
 
   vertices[0] = (void *)a; vertices[1] = (void *)b; /* FIXME! */
 
+#if GLIDE_STATS
+  if (GR_STATS_ON())
+    _grStats.c[GRST_LINES]++;           /* [retro3dfx STATS] */
+#endif
+
   if (gc->state.grEnableArgs.primitive_smooth_mode & GR_AA_ORDERED_LINES_MASK)
     _grAADrawLineStrip(GR_VTX_PTR_ARRAY, GR_LINES, 2, vertices);
   else
@@ -310,6 +320,14 @@ GR_ENTRY(grDrawTriangle, void, (const void *a, const void *b, const void *c))
     GR_BEGIN_NOFIFOCHECK_NORET("grDrawTriangle",92);
 #endif /* GLIDE_DEBUG */
     GDBG_INFO_MORE(gc->myLevel,"(0x%x,0x%x,0x%x)\n",a,b,c);
+#if GLIDE_STATS
+    /* [retro3dfx STATS] the one test on this path when off; on, the call
+     * and its accounting are out of line (gstats.c) so that the off path
+     * keeps its registers and its tail call */
+    if (GR_STATS_ON())
+      _grStatsDrawTriangle(gc, a, b, c);
+    else
+#endif
     TRISETUP(a, b, c);
 #if GLIDE_DEBUG
     /* HackAlert: Nuke the fifo ptr checking stuff here if we're just

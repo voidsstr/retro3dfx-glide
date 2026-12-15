@@ -232,6 +232,7 @@ GLIDE_OBJECTS = \
 	gsst.o \
 	gtex.o \
 	gtexdl.o \
+	gstats.o \
 	xtexdl_def.o
 
 ifeq ($(USE_DRAWTRI_ASM),1)

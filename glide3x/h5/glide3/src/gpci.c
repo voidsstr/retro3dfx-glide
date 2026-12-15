@@ -1953,6 +1953,11 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   switch( ul_reason_for_call ) {
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
+#if GLIDE_STATS
+    /* [retro3dfx STATS] a session the app never closed is written here,
+     * before grGlideShutdown's grSstWinClose touches the hardware */
+    _grStatsDetach();
+#endif
     grGlideShutdown();
 #ifdef GLIDE_INIT_HWC
     hwcUnmapMemory();
