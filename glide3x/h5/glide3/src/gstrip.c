@@ -180,6 +180,7 @@ _grDrawVertexList(FxU32 pktype, FxU32 type, FxI32 mode, FxI32 count, void *point
                  type, count, pointers);
 
   GR_FLUSH_STATE();
+  if (_grHsrLevel && _grHsrDrawList(gc, pktype, type, mode, count, pointers)) return; /* [retro3dfx HSR] */
 
   vSize = gc->state.vData.vSize;
   if (mode == 0)

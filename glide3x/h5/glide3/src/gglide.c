@@ -1528,6 +1528,7 @@ GR_ENTRY(grBufferClear, void, (GrColor_t color, GrAlpha_t alpha, FxU32 depth))
 #define FN_NAME "grBufferClear"
   GR_BEGIN_NOFIFOCHECK("grBufferClear", 86);
   GDBG_INFO_MORE(gc->myLevel, "(0x%x,0x%x,0x%x)\n", color, alpha, depth);
+  if (_grHsrLevel) _grHsrClear(gc); /* [retro3dfx HSR] */
 
   /* validate the state */
   if (gc->state.invalid) _grValidateState();
@@ -1961,6 +1962,7 @@ GR_EXT_ENTRY(grBufferClearExt, void, (GrColor_t color, GrAlpha_t alpha, FxU32 de
 #define FN_NAME "grBufferClearExt"
   GR_BEGIN_NOFIFOCHECK("grBufferClearExt", 86);
   GDBG_INFO_MORE(gc->myLevel, "(0x%x,0x%x,0x%x)\n", color, depth);
+  if (_grHsrLevel) _grHsrClear(gc); /* [retro3dfx HSR] */
 
   /* validate the state so we can diddle the regs & restore them */
   if (gc->state.invalid)
@@ -2623,6 +2625,7 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
   
   GR_BEGIN_NOFIFOCHECK(FN_NAME,86);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",swapInterval);
+  if (_grHsrLevel) _grHsrSwap(gc); /* [retro3dfx HSR] */
 
 #ifdef FX_GLIDE_NAPALM
 #if !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32)
@@ -4241,6 +4244,7 @@ GR_ENTRY(grGlideSetState, void, (const void *state))
 #define FN_NAME "grGlideSetState"
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 87);
   GDBG_INFO_MORE(gc->myLevel,"(0x%x)\n",state);
+  if (_grHsrLevel) _grHsrReset(gc); /* [retro3dfx HSR] */
 
   GR_ASSERT(state != NULL);
   

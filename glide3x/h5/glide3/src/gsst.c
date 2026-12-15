@@ -3152,6 +3152,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
         grClipWindow(0, 0, gc->state.screen_width, gc->state.screen_height);
       }
     }
+    if (_grHsrLevel) _grHsrOpen(gc); /* [retro3dfx HSR] */
 
     GR_END();
   }
@@ -3204,6 +3205,7 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
 
   if (!gc)
     return FXFALSE;
+  if (_grHsrLevel) _grHsrClose(gc, "close"); /* [retro3dfx HSR] */
 
   /* NB: The gc that is being closed is the passed gc not the
    * currently selected gc. This must be setup before the
@@ -3411,6 +3413,7 @@ GR_DIENTRY(grSelectContext, FxBool , (GrContext_t context) )
     rv = FXFALSE;
 
   GDBG_INFO( 80, FN_NAME"(0x%X)\n", context );
+  if (_grHsrLevel) _grHsrReset(gc); /* [retro3dfx HSR] */
   
   /* WTF?!?!?!?!!? - dpc - 31 mar 1999 - I was not aware that apps
    * could select invalid contexts. They're not supposed to call

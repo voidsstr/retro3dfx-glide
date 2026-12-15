@@ -2368,6 +2368,20 @@ extern void wat_trisetup (void *gc, const void *a, const void *b, const void *c)
 
 void GR_CDECL
 _grValidateState();
+/* FX_GLIDE_HSR: the CPU-side hidden-geometry culler (ghsr.c, ghsr.h) */ /* [retro3dfx HSR] */
+extern FxI32 _grHsrLevel; /* [retro3dfx HSR] */
+void  _grHsrEnv(void); /* [retro3dfx HSR] */
+void  _grHsrOpen(GrGC *gc); /* [retro3dfx HSR] */
+void  _grHsrClose(GrGC *gc, const char *why); /* [retro3dfx HSR] */
+void  _grHsrDetach(FxI32 atExit); /* [retro3dfx HSR] */
+void  _grHsrValidate(GrGC *gc); /* [retro3dfx HSR] */
+void  _grHsrReset(GrGC *gc); /* [retro3dfx HSR] */
+void  _grHsrClear(GrGC *gc); /* [retro3dfx HSR] */
+void  _grHsrSwap(GrGC *gc); /* [retro3dfx HSR] */
+void  _grHsrEnable(GrGC *gc, FxU32 mode); /* [retro3dfx HSR] */
+void  _grHsrLfb(GrGC *gc, FxI32 type, FxI32 unlock); /* [retro3dfx HSR] */
+FxI32 _grHsrDrawTri(GrGC *gc, const void *a, const void *b, const void *c); /* [retro3dfx HSR] */
+FxI32 _grHsrDrawList(GrGC *gc, FxU32 pktype, FxU32 type, FxI32 mode, FxI32 count, void *pointers); /* [retro3dfx HSR] */
 
 void FX_CSTYLE
 _grDrawVertexList(FxU32 pktype, FxU32 type, FxI32 mode, FxI32 count, void *pointers);

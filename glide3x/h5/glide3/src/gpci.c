@@ -1934,6 +1934,7 @@ _GlideInitEnvironment(void)
   _GlideRoot.environment.bumpSize >>= 2UL;
   GDBG_INFO(80, "\tbumpSize:          0x%x\n", _GlideRoot.environment.bumpSize);
   
+  _grHsrEnv(); /* [retro3dfx HSR] */
   _GlideRoot.current_sst = 0;                    /* make sure there's a valid GC */
   _GlideRoot.initialized = FXTRUE;               /* save this for the end */
   
@@ -1953,6 +1954,7 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   switch( ul_reason_for_call ) {
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
+    if (_grHsrLevel) _grHsrDetach(lpReserved != NULL); /* [retro3dfx HSR] */
     grGlideShutdown();
 #ifdef GLIDE_INIT_HWC
     hwcUnmapMemory();

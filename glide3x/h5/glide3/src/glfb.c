@@ -1363,6 +1363,7 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
 
   GR_BEGIN_NOFIFOCHECK_RET("_grLfbLock", 82);
   GDBG_INFO_MORE(gc->myLevel,"(%d,%d,0x%x)\n", type, buffer, info);
+  if (_grHsrLevel) _grHsrLfb(gc, type, 0); /* [retro3dfx HSR] */
 
   GR_CHECK_COMPATABILITY(FN_NAME, !info, "Null info structure passed.");
   
@@ -2061,6 +2062,7 @@ static FxBool _grLfbUnlock (GrLock_t type, GrBuffer_t buffer)
   
   GR_BEGIN_NOFIFOCHECK_RET("_grLfbUnLock", 83);
   GDBG_INFO_MORE(gc->myLevel,"(%d, %d)\n", type, buffer);
+  if (_grHsrLevel) _grHsrLfb(gc, type, 1); /* [retro3dfx HSR] */
   
   type = type & ~(GR_LFB_NOIDLE);
   if (type == GR_LFB_WRITE_ONLY && _grTrAaLfb())

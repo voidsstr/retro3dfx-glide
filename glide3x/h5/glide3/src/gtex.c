@@ -3510,6 +3510,7 @@ GR_DIENTRY(grTextureBuffer, void,
   FxU32 stride ;
   
   GR_BEGIN_NOFIFOCHECK("grTextureBuffer", 88);
+  if (_grHsrLevel) _grHsrReset(gc); /* [retro3dfx HSR] */
 
   GR_CHECK_F(myName,
              ((_GlideRoot.hwConfig.SSTs[_GlideRoot.current_sst].type != GR_SSTTYPE_Banshee) &&
@@ -3618,6 +3619,7 @@ GR_DIENTRY(grTextureAuxBuffer, void,
   FxU32 stride ;
   
   GR_BEGIN_NOFIFOCHECK("grTextureAuxBuffer", 88);
+  if (_grHsrLevel) _grHsrReset(gc); /* [retro3dfx HSR] */
 
   GR_CHECK_F(myName,
              ((_GlideRoot.hwConfig.SSTs[_GlideRoot.current_sst].type != GR_SSTTYPE_Banshee) &&
@@ -3687,6 +3689,7 @@ GR_DIENTRY(grAuxBuffer, void, (GrBuffer_t buffer ))
 #define FN_NAME "grAuxBuffer"
   
   GR_BEGIN_NOFIFOCHECK("grAuxBuffer", 88);
+  if (_grHsrLevel) _grHsrReset(gc); /* [retro3dfx HSR] */
 
   GR_CHECK_F(myName,
              ((_GlideRoot.hwConfig.SSTs[_GlideRoot.current_sst].type != GR_SSTTYPE_Banshee) &&

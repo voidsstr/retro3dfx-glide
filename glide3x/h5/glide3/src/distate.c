@@ -1101,6 +1101,7 @@ GR_DIENTRY(grRenderBuffer, void , (GrBuffer_t buffer) )
  #define FN_NAME "grRenderBuffer"
 
   GR_BEGIN_NOFIFOCHECK("grRenderBuffer\n", 85);
+  if (_grHsrLevel) _grHsrReset(gc); /* [retro3dfx HSR] */
 
   INVALIDATE(fbzMode);
 
@@ -2598,6 +2599,7 @@ _grValidateState()
   *      need to bother? I've put the cull/nocull variants back.
   */
   gc->triSetupProc = CUR_TRI_PROC(FXFALSE, (gc->state.cull_mode != GR_CULL_DISABLE));
+  if (_grHsrLevel) _grHsrValidate(gc); /* [retro3dfx HSR] */
 
 #undef FN_NAME
 } /* _grValidateState */
@@ -2618,6 +2620,7 @@ GR_DIENTRY(grEnable, void , (GrEnableMode_t mode) )
 {
 #define FN_NAME "grEnable"
   GR_BEGIN_NOFIFOCHECK_NORET("grEnable\n", 85);
+  if (_grHsrLevel) _grHsrEnable(gc, mode); /* [retro3dfx HSR] */
 
   switch (mode) {
   case GR_AA_ORDERED:
@@ -2724,6 +2727,7 @@ GR_DIENTRY(grDisable, void , (GrEnableMode_t mode) )
 {
 #define FN_NAME "grDisable"
   GR_BEGIN_NOFIFOCHECK("grDisable\n", 85);
+  if (_grHsrLevel) _grHsrEnable(gc, mode); /* [retro3dfx HSR] */
 
   switch (mode) {
   case GR_AA_ORDERED:
