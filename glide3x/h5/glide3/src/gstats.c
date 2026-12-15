@@ -35,6 +35,15 @@
 ** QueryPerformance*, WriteFile and SetFilePointer are resolved through
 ** GetProcAddress; CreateFileA, CloseHandle, FlushFileBuffers and GetLastError
 ** were imported already; the line is formatted without printf.
+**
+** [retro3dfx PIXSTATS] The card's pixel counters (gstats.h): every chip's
+** five, read through the same register mappings _grSstStatus reads (the
+** master's gc->sstRegs, the slaves' gc->slaveSstRegs) - once when the session
+** starts and once at every counted swap (_grStatsSwapEnd, which grBufferSwap
+** calls only while counting its GC), never anywhere else, and never written.
+** FX_GLIDE_STATS_PIXELS=0 (process environment, read at each session's start)
+** leaves them alone. grReset(GR_STATS_PIXELS) by the app is counted
+** (diget.c): its reset lands somewhere in a later interval.
 */
 #include <stdlib.h>
 #include <string.h>
@@ -279,6 +288,51 @@ grstCalibrate(void)
   return grst_muldiv(t1 - t0, grstQpf, q1 - q0);
 }
 
+/* [retro3dfx PIXSTATS] FX_GLIDE_STATS_PIXELS=0: leave the pixel counters
+ * alone. Plain getenv, as FX_GLIDE_STATS: the process environment only. */
+static int
+grstPixOff(void)
+{
+  return grst_pix_env_off(getenv("FX_GLIDE_STATS_PIXELS"));
+}
+
+/* The chips whose counters can be read: the master and every slave
+ * grSstWinOpen mapped (gc->slaveSstRegs[chip - 1], Napalm only) - the
+ * register blocks _grSstStatus reads. 0 = no 3D register mapping. */
+static unsigned int
+grstPixChips(GrGC *gc)
+{
+  unsigned int n, k;
+
+  if (!gc->sstRegs)
+    return 0;
+  n = gc->chipCount ? (unsigned int) gc->chipCount : 1;
+  if (n > GRST_PIX_CHIPS)
+    n = GRST_PIX_CHIPS;
+  for (k = 1; k < n; k++)
+    if (!gc->slaveSstRegs[k - 1])
+      return k;
+  return n;
+}
+
+/* The five counters of each of the first `chips` chips, in SstRegs.stats
+ * order. Register READS: nothing is written to the card or the FIFO. */
+static void
+grstPixRaw(GrGC *gc, unsigned int chips, unsigned long raw[][GRST_PIX_REGS])
+{
+  unsigned int k;
+
+  for (k = 0; k < chips; k++) {
+    SstRegs *regs = k ? gc->slaveSstRegs[k - 1] : (SstRegs *) gc->sstRegs;
+
+    raw[k][GRST_PIX_IN]     = GR_GET(regs->stats.fbiPixelsIn);
+    raw[k][GRST_PIX_CHROMA] = GR_GET(regs->stats.fbiChromaFail);
+    raw[k][GRST_PIX_Z]      = GR_GET(regs->stats.fbiZfuncFail);
+    raw[k][GRST_PIX_A]      = GR_GET(regs->stats.fbiAfuncFail);
+    raw[k][GRST_PIX_OUT]    = GR_GET(regs->stats.fbiPixelsOut);
+  }
+}
+
 static unsigned long
 grstRefreshHz(int refresh)
 {
@@ -424,6 +478,26 @@ _grStatsOpen(GrGC *gc)
   grstT0 = _grStats.tscOk ? grst_rdtsc() : 0;
   grst_session_start(&_grStats, (grst_uptr) gc->cmdTransportInfo.fifoPtr, grstT0);
 
+  /* [retro3dfx PIXSTATS] the pixel counters' first read: the base every
+   * counted swap's read is counted from */
+  grstRep.samplesPerChip = (unsigned long) gc->grSamplesPerChip;
+  if (grstPixOff()) {
+    _grStats.pixMode = GRST_PIXM_OFF;
+  } else {
+    const unsigned int chips = grstPixChips(gc);
+
+    if (!chips) {
+      _grStats.pixMode = GRST_PIXM_NOREGS;
+    } else {
+      unsigned long raw[GRST_PIX_CHIPS][GRST_PIX_REGS];
+
+      grstPixRaw(gc, chips, raw);
+      grst_pix_start(&_grStats, chips, raw, grstT0,
+                     (_grStats.tscOk && grstRep.tscHz)
+                     ? grst_muldiv(grstRep.tscHz, GRST_PIX_SAFE_US, 1000000) : 0);
+    }
+  }
+
   grstFile = f;
   _grStatsGC = gc;
   _grStatsOn = 1;
@@ -472,6 +546,14 @@ _grStatsSwapEnd(GrGC *gc, unsigned long spins)
   const grst_u64 now = GRST_TSC();
 
   grst_swap_wait(&_grStats, now - _grStats.swapT0, spins);
+  /* [retro3dfx PIXSTATS] the pixel counters, read before the frame boundary's
+   * snapshot so the steady run's differences hold them */
+  if (_grStats.pixMode == GRST_PIXM_ON) {
+    unsigned long raw[GRST_PIX_CHIPS][GRST_PIX_REGS];
+
+    grstPixRaw(gc, _grStats.pixChips, raw);
+    grst_pix_read(&_grStats, raw, now);
+  }
   grst_frame_end(&_grStats, (grst_uptr) gc->cmdTransportInfo.fifoPtr, now);
 }
 

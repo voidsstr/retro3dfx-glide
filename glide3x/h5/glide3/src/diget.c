@@ -1008,6 +1008,13 @@ GR_DIENTRY(grReset, FxBool, (FxU32 what))
     retVal = FXTRUE;
     break;
   case GR_STATS_PIXELS:
+#if GLIDE_STATS
+    /* [retro3dfx PIXSTATS] the app resets the counters FX_GLIDE_STATS reads;
+     * the reset lands in some later interval, whose advance is then not the
+     * card's work - counted, and said in the line ("app_resets") */
+    if (GR_STATS_GC(gc))
+      _grStats.c[GRST_PX_RESETS]++;
+#endif
 #if defined(GLIDE3) && (GLIDE3_ALPHA)
     _grSstResetPerfStats();
 #endif

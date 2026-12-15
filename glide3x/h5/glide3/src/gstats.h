@@ -45,6 +45,22 @@
 ** formatter (GRST_IMPLEMENTATION) uses no printf: every number is converted
 ** here, so the line is identical on the host and in the DLL and needs no
 ** import.
+**
+** PIXELS ([retro3dfx PIXSTATS]): the card's own pixel counters - the five
+** 24-bit registers grGet(GR_STATS_PIXELS_IN / _CHROMA_FAIL / _DEPTHFUNC_FAIL
+** / _AFUNC_FAIL / _OUT) reads (SstRegs.stats: fbiPixelsIn, fbiChromaFail,
+** fbiZfuncFail, fbiAfuncFail, fbiPixelsOut) - on EVERY chip, read when the
+** session starts and at every counted swap, and nowhere else. The line's
+** "pixels" block holds their totals and per-frame averages, z_fail/pixels_in
+** and pixels_in per screen sample: how much of the fill the card spends on
+** pixels the depth test then throws away, which is the most any culling of
+** hidden geometry could save. The counters are never reset (grReset's reset
+** is a nopCMD queued in the FIFO, which the card reaches only after the
+** frames still queued, while a register read returns at once: read-and-reset
+** would lose every count made between the two); each read adds the advance
+** since the last one, modulo 2^24. FX_GLIDE_STATS_PIXELS=0 leaves the
+** registers alone ("pixels":{"sampled":false,...}). Reading a register writes
+** nothing either: the OFF path above is unchanged.
 */
 #ifndef __GSTATS_H__
 #define __GSTATS_H__
@@ -93,6 +109,33 @@ typedef unsigned long grst_uptr;
 
 /* _grDrawVertexList's packet: at most 15 vertices behind one header dword */
 #define GRST_VLIST_MAX_VERTS 15UL
+
+/* [retro3dfx PIXSTATS] A chip's pixel counters, SstRegs.stats in register
+ * order. What each counts is 3dfx's definition (h3regs.h; Glide's test25
+ * and MesaFX's fxapi.c decompose them the same way): */
+#define GRST_PIX_IN     0   /* fbiPixelsIn: pixels the triangle walker sent down the pipeline (not buffer clears) */
+#define GRST_PIX_CHROMA 1   /* fbiChromaFail: pixels the chroma-key test rejected */
+#define GRST_PIX_Z      2   /* fbiZfuncFail: pixels the depth test rejected - drawn, then thrown away */
+#define GRST_PIX_A      3   /* fbiAfuncFail: pixels the alpha test rejected */
+#define GRST_PIX_OUT    4   /* fbiPixelsOut: pixels written to a colour buffer, buffer clears and LFB writes through the pipeline included */
+#define GRST_PIX_REGS   5
+#define GRST_PIX_MASK   0x00FFFFFFUL  /* each register is 24 bits */
+/* a Napalm board: the master and at most three slaves (gc->slaveSstRegs) */
+#define GRST_PIX_CHIPS  4
+/* A chip's pixel pipeline takes at most 2 pixels a clock; at <= 200 MHz a
+ * 24-bit counter needs >= 41.9 ms to come round. Reads closer together than
+ * this cannot have missed a wrap; reads further apart are counted in
+ * GRST_PX_UNSURE ("wrap_unsure"): there a whole 2^24 may be missing. */
+#define GRST_PIX_SAFE_US 40000UL
+/* GrStatsState.pixMode: whether the session read the counters */
+#define GRST_PIXM_NONE   0  /* not set up: the line has no "pixels" block */
+#define GRST_PIXM_ON     1  /* read at the session's start and at every counted swap */
+#define GRST_PIXM_OFF    2  /* FX_GLIDE_STATS_PIXELS=0: the registers were left alone */
+#define GRST_PIXM_NOREGS 3  /* the GC had no 3D register mapping to read */
+/* What the summed counters cover, said in the line ("scope"). */
+#define GRST_PIX_SCOPE "every chip summed: a chip counts what it rasterizes " \
+  "(SLI: its own bands of lines; AA: its own samples of every pixel); " \
+  "by_chip[0] is the master, the only chip grGet(GR_STATS_PIXELS_*) reads"
 
 enum {
   GRST_FRAMES = 0,      /* buffer swaps (fullscreen grBufferSwap) */
@@ -156,8 +199,26 @@ enum {
   GRST_STATUS,          /* _grSstStatus calls (each reads every chip's status register) */
   GRST_LFB_LOCKS,       /* grLfbLock calls */
 
+  /* [retro3dfx PIXSTATS] the pixel counters: every read chip's advance,
+   * summed - GRST_PX_IN + GRST_PIX_xxx - and the reads themselves. */
+  GRST_PX_IN,           /* fbiPixelsIn */
+  GRST_PX_CHROMA,       /* fbiChromaFail */
+  GRST_PX_Z,            /* fbiZfuncFail */
+  GRST_PX_A,            /* fbiAfuncFail */
+  GRST_PX_OUT,          /* fbiPixelsOut */
+  GRST_PX_READS,        /* counted swaps that read them */
+  GRST_PX_UNSURE,       /* of those, read over GRST_PIX_SAFE_US after the one before */
+  GRST_PX_RESETS,       /* grReset(GR_STATS_PIXELS) calls by the app: each spoils the interval its reset lands in */
+
   GRST_N
 };
+
+/* GRST_PX_IN + GRST_PIX_xxx is that register's counter */
+typedef char grst_px_order_pin[(GRST_PX_CHROMA - GRST_PX_IN == GRST_PIX_CHROMA &&
+                                GRST_PX_Z - GRST_PX_IN == GRST_PIX_Z &&
+                                GRST_PX_A - GRST_PX_IN == GRST_PIX_A &&
+                                GRST_PX_OUT - GRST_PX_IN == GRST_PIX_OUT &&
+                                GRST_PIX_OUT + 1 == GRST_PIX_REGS) ? 1 : -1];
 
 /* The counters at a frame boundary (the end of a grBufferSwap). */
 typedef struct {
@@ -193,6 +254,14 @@ typedef struct {
   unsigned long roomStalls0;
 
   int       tscOk;           /* rdtsc may be executed (CPUID's TSC bit, seen at open) */
+
+  /* [retro3dfx PIXSTATS] the pixel counters (grst_pix_*). */
+  int           pixMode;                                 /* GRST_PIXM_* */
+  unsigned int  pixChips;                                /* chips read; 0 unless pixMode is ON */
+  unsigned long pixLast[GRST_PIX_CHIPS][GRST_PIX_REGS];  /* each register as last read, 24 bits */
+  grst_u64      pixChip[GRST_PIX_CHIPS][GRST_PIX_REGS];  /* each chip's advance, the session's */
+  grst_u64      pixLastTsc;                              /* rdtsc at the last read; 0 = none */
+  grst_u64      pixSafeCyc;                              /* GRST_PIX_SAFE_US in rdtsc cycles; 0 = unknown */
 } GrStatsState;
 
 /* rdtsc. Executed only when tscOk says the CPU has one. */
@@ -530,6 +599,80 @@ grst_session_end(GrStatsState *s)
   grst_run_close(s);
 }
 
+/* --------------------------------------------------------------------------
+ * [retro3dfx PIXSTATS] The pixel counters.
+ *
+ * Read at the session's start (the base) and at every counted swap, after
+ * the swap throttle and before the frame-end snapshot, so the steady run's
+ * differences include them. Never reset: a read returns the register at once
+ * while a reset (nopCMD bit 0) is a FIFO packet the card reaches only after
+ * the work still queued, so read-then-reset would drop every count made
+ * between the two. Each read adds the advance since the previous read. The
+ * card runs behind the CPU (at most the swap-pending count of frames), so a
+ * frame's read holds part of the frames before it - the per-frame averages
+ * and the totals between two reads are exact, a single frame's split is not.
+ * -------------------------------------------------------------------------- */
+
+/* A register's advance from `last` to `now`, both as read: 24 bits, never
+ * reset here, so a value below the last is a wrap. One wrap is seen; two are
+ * not (GRST_PX_UNSURE counts the intervals long enough to hold two). */
+GRST_INLINE unsigned long
+grst_pix_delta(unsigned long last, unsigned long now)
+{
+  return ((now & GRST_PIX_MASK) - (last & GRST_PIX_MASK)) & GRST_PIX_MASK;
+}
+
+/* The session's first read: raw[chip][GRST_PIX_xxx] on `chips` chips
+ * (0: none could be read - the line says so), rdtsc tsc (0 = none), safeCyc =
+ * GRST_PIX_SAFE_US in rdtsc cycles (0 = unknown: "wrap_unsure" is null). */
+GRST_INLINE void
+grst_pix_start(GrStatsState *s, unsigned int chips,
+               unsigned long raw[][GRST_PIX_REGS], grst_u64 tsc, grst_u64 safeCyc)
+{
+  unsigned int k, r;
+
+  if (chips > GRST_PIX_CHIPS)
+    chips = GRST_PIX_CHIPS;
+  s->pixMode = chips ? GRST_PIXM_ON : GRST_PIXM_NOREGS;
+  s->pixChips = chips;
+  for (k = 0; k < chips; k++) {
+    for (r = 0; r < GRST_PIX_REGS; r++) {
+      s->pixLast[k][r] = raw[k][r] & GRST_PIX_MASK;
+      s->pixChip[k][r] = 0;
+    }
+  }
+  s->pixLastTsc = tsc;
+  s->pixSafeCyc = safeCyc;
+}
+
+/* A counted swap's read: raw[chip][GRST_PIX_xxx] for the session's chips,
+ * rdtsc tsc. Every register's advance goes to its chip and to the board's
+ * sum; a read too long after the one before (or an rdtsc that went
+ * backwards) is counted as unsure. Does nothing unless the session's first
+ * read was taken. */
+GRST_INLINE void
+grst_pix_read(GrStatsState *s, unsigned long raw[][GRST_PIX_REGS], grst_u64 tsc)
+{
+  unsigned int k, r;
+
+  if (s->pixMode != GRST_PIXM_ON)
+    return;
+  for (k = 0; k < s->pixChips; k++) {
+    for (r = 0; r < GRST_PIX_REGS; r++) {
+      const unsigned long now = raw[k][r] & GRST_PIX_MASK;
+      const unsigned long d = grst_pix_delta(s->pixLast[k][r], now);
+
+      s->pixLast[k][r] = now;
+      s->pixChip[k][r] += d;
+      s->c[GRST_PX_IN + r] += d;
+    }
+  }
+  s->c[GRST_PX_READS]++;
+  if (s->pixSafeCyc && tsc && s->pixLastTsc && tsc - s->pixLastTsc > s->pixSafeCyc)
+    s->c[GRST_PX_UNSURE]++;
+  s->pixLastTsc = tsc;
+}
+
 #ifdef GRST_IMPLEMENTATION
 /* ==========================================================================
  * The environment value and the JSON line (gstats.c and the host test only).
@@ -582,6 +725,25 @@ grst_env_path(const char *e, char *out, unsigned int size)
   return 1;
 }
 
+/* [retro3dfx PIXSTATS] FX_GLIDE_STATS_PIXELS's value: "0" (blanks around it
+ * allowed) leaves the pixel counters alone - 1; unset or anything else reads
+ * them - 0. */
+GRST_INLINE int
+grst_pix_env_off(const char *e)
+{
+  const char *p;
+
+  if (!e)
+    return 0;
+  for (p = e; grst_blank(*p); p++)
+    ;
+  if (*p != '0')
+    return 0;
+  for (p++; grst_blank(*p); p++)
+    ;
+  return *p == '\0';
+}
+
 /* What the session knew besides its counters. */
 typedef struct {
   const char   *end;          /* "close", "detach" or "reopen" */
@@ -590,6 +752,7 @@ typedef struct {
   unsigned long pid;
   int           year, month, day, hour, minute, second; /* local time at open; year 0 = unknown */
   unsigned long width, height, bpp, aaSamples, chips, sli, buffers;
+  unsigned long samplesPerChip; /* gc->grSamplesPerChip ("pixels" block only) */
   unsigned long refreshHz;    /* requested; 0 = none/unknown */
   unsigned long fifoSize;     /* command FIFO bytes */
   grst_u64      wallUs;       /* session wall clock, microseconds; 0 = unknown */
@@ -600,7 +763,8 @@ typedef struct {
 
 /* The longest line: every counter at 2^64-1 (20 digits), the exe name all
  * escapes (MAX_PATH x 6), the steady run - 9,993 bytes (pinned by
- * test_glide_stats.c with 1 KB to spare). */
+ * test_glide_stats.c with 1 KB to spare); with the [retro3dfx PIXSTATS]
+ * blocks, four chips' totals included, 12,034 (test_glide_pixstats.c). */
 #define GRST_LINE_MAX 16384
 
 typedef struct {
@@ -789,6 +953,100 @@ grst_put_2(grst_buf *b, int v)
   grst_putc(b, (char) ('0' + v % 10));
 }
 
+/* [retro3dfx PIXSTATS] v / 10^places with exactly `places` places (v is the
+ * value times 10^places): grst_put_fixed(b, 2311, 4) -> "0.2311" */
+static void
+grst_put_fixed(grst_buf *b, grst_u64 v, unsigned int places)
+{
+  grst_u64     p = 1;
+  unsigned int i;
+
+  for (i = 0; i < places; i++)
+    p *= 10;
+  grst_put_u64(b, v / p);
+  if (places) {
+    const grst_u64 frac = v % p;
+
+    grst_putc(b, '.');
+    for (p /= 10; p; p /= 10)
+      grst_putc(b, (char) ('0' + (int) ((frac / p) % 10)));
+  }
+}
+
+/* the "pixels" metrics' names, in GRST_PIX_xxx order */
+static const char *const grst_pix_names[GRST_PIX_REGS] = {
+  "pixels_in", "chroma_fail", "z_fail", "a_fail", "pixels_out"
+};
+
+/* "pixels":{...}: c the counters (the session's, or the steady run's
+ * differences), f the frames they cover. sess: the session's block, which
+ * also carries the board (chips, samples per chip, screen samples, scope) and
+ * each chip's totals; 0 for the steady run's. Not sampled: why. */
+static void
+grst_put_pixels(grst_buf *b, const grst_report *r, const GrStatsState *s,
+                const grst_u64 *c, grst_u64 f, int sess)
+{
+  const grst_u64 ss = (grst_u64) r->width * r->height * (r->aaSamples > 1 ? r->aaSamples : 1);
+  unsigned int   k;
+  int            i;
+
+  grst_key(b, "pixels");
+  if (s->pixMode != GRST_PIXM_ON) {
+    grst_puts(b, "{\"sampled\":false,\"why\":");
+    grst_put_jstr(b, (s->pixMode == GRST_PIXM_OFF) ? "FX_GLIDE_STATS_PIXELS=0"
+                                                   : "no 3D register mapping to read");
+    grst_putc(b, '}');
+    return;
+  }
+  grst_puts(b, "{\"sampled\":true");
+  if (sess) {
+    grst_field_u64(b, "chips", s->pixChips);
+    grst_field_u64(b, "samples_per_chip", r->samplesPerChip);
+    grst_field_u64(b, "screen_samples", ss);
+    grst_field_str(b, "scope", GRST_PIX_SCOPE);
+  }
+  grst_field_u64(b, "reads", c[GRST_PX_READS]);
+  grst_key(b, "wrap_unsure");
+  if (s->pixSafeCyc)
+    grst_put_u64(b, c[GRST_PX_UNSURE]);
+  else
+    grst_puts(b, "null");
+  grst_field_u64(b, "app_resets", c[GRST_PX_RESETS]);
+  for (i = 0; i < GRST_PIX_REGS; i++)
+    grst_metric(b, grst_pix_names[i], c[GRST_PX_IN + i], f);
+  /* the share of the pixels the card drew only for the depth test to reject */
+  grst_key(b, "z_fail_ratio");
+  if (c[GRST_PX_IN])
+    grst_put_fixed(b, grst_muldiv(c[GRST_PX_Z], 10000, c[GRST_PX_IN]), 4);
+  else
+    grst_puts(b, "null");
+  /* pixels drawn per screen sample per frame (1.000 = each sample once) */
+  grst_key(b, "depth_complexity");
+  if (f && ss && f <= ~(grst_u64) 0 / ss)
+    grst_put_milli(b, grst_muldiv(c[GRST_PX_IN], 1000, f * ss));
+  else
+    grst_puts(b, "null");
+  if (sess) {
+    grst_key(b, "by_chip");
+    grst_putc(b, '[');
+    for (k = 0; k < s->pixChips; k++) {
+      if (k)
+        grst_putc(b, ',');
+      grst_putc(b, '{');
+      for (i = 0; i < GRST_PIX_REGS; i++) {
+        if (i)
+          grst_putc(b, ',');
+        grst_put_jstr(b, grst_pix_names[i]);
+        grst_putc(b, ':');
+        grst_put_u64(b, s->pixChip[k][i]);
+      }
+      grst_putc(b, '}');
+    }
+    grst_putc(b, ']');
+  }
+  grst_putc(b, '}');
+}
+
 /* Every {"total","per_frame"} metric: c the counters (a run's: differences),
  * fifoBytes, f the frames to average over, hz the rdtsc rate. sess: the
  * session's own counters - its scalars (FIFO pointer health, wedge-breaks,
@@ -904,6 +1162,10 @@ grst_put_steady(grst_buf *b, const grst_report *r, const GrStatsState *s)
   grst_put_metrics(b, d, (s->bestEnd.fifo >= s->bestStart.fifo)
                          ? s->bestEnd.fifo - s->bestStart.fifo : 0,
                    n, r->tscHz, 0);
+  /* [retro3dfx PIXSTATS] the run's pixel counts: read at the swaps that end
+   * its frames, so the frame-boundary snapshots hold them */
+  if (s->pixMode == GRST_PIXM_ON)
+    grst_put_pixels(b, r, s, d, n, 0);
   grst_putc(b, '}');
 }
 
@@ -966,6 +1228,10 @@ grst_format_line(char *out, unsigned int size, const grst_report *r,
   grst_field_u64(&b, "tsc_hz_session", r->tscHzSession);
 
   grst_put_metrics(&b, s->c, r->fifoBytes, f, r->tscHz, s);
+  /* [retro3dfx PIXSTATS] only a session that set the counters up has the
+   * block: without it the line is byte for byte the base STATS line */
+  if (s->pixMode != GRST_PIXM_NONE)
+    grst_put_pixels(&b, r, s, s->c, f, 1);
   grst_put_steady(&b, r, s);
 
   grst_puts(&b, "}\n");
