@@ -3,26 +3,39 @@
 ** fullscreen session, appended to <file>.
 **
 ** Clean-room lane (voodoo-cleanroom h5 Glide). The counters, the FIFO byte
-** accounting and the line itself are in gstats.h (Win32-free, compiled by
-** retro-agent's tests/native/test_glide_stats.c). This file is the glue:
-** the environment, the session's begin and end, the clock, the file.
+** accounting, the steady run and the line itself are in gstats.h (Win32-free,
+** compiled by retro-agent's tests/native/test_glide_stats.c). This file is
+** the glue: the environment, the session's begin and end, the clock, the
+** file.
 **
 ** FX_GLIDE_STATS is read with plain getenv - the process environment only,
 ** never hwcGetenv's registry fallback (a value left under the glide key would
-** make every Glide app on the box write the file) - once, at the process's
-** first grSstWinOpen. Absent or empty: off for the life of the process, and
-** _grStatsOn, the word every hook site tests, is never set. Set: each
-** successful fullscreen grSstWinOpen starts a session, its grSstWinClose
-** writes the line ("end":"close"); a session still open at
-** DLL_PROCESS_DETACH is written there ("end":"detach"); a GC re-opened without
-** a close writes the old one first ("end":"reopen"). One session at a time: a
-** second board opened while one is counted is not counted.
+** make every Glide app on the box write the file) - once, at the end of the
+** process's first successful grSstWinOpen. Blanks around it and one pair of
+** surrounding double quotes are removed (a batch `set X="C:\a b.jsonl"` keeps
+** them). Absent or empty: off for the life of the process, and _grStatsOn,
+** the word every hook site tests, is never set. Set: each successful
+** fullscreen grSstWinOpen opens the file and starts a session; its
+** grSstWinClose writes the line ("end":"close"); a session still open at
+** DLL_PROCESS_DETACH is written there ("end":"detach"); a GC re-opened
+** without a close writes the old one first ("end":"reopen"). One session at a
+** time, and only its own GC (_grStatsGC) is counted: a second board, a
+** windowed or a surface context adds nothing.
 **
-** Nothing here imports anything Glide did not already import: QueryPerformance*
-** are resolved through GetProcAddress, the file goes through msvcrt's
-** fopen/fwrite/fclose, and the line is formatted without printf.
+** A failure is said where it can be seen without a debugger: the debugger
+** output AND a line appended to glidestats.err in the current directory (else
+** %TEMP%). The file is opened when the session starts, so a bad path is said
+** before the run, not lost after it - and the line is written with WriteFile
+** on that open handle: no C runtime lock and no heap, which matters at
+** DLL_PROCESS_DETACH, where the loader lock is held and, at process exit,
+** other threads were killed wherever they stood (there no new file is
+** created; a failure goes to the debugger output only).
+**
+** Nothing here imports anything Glide did not already import:
+** QueryPerformance*, WriteFile and SetFilePointer are resolved through
+** GetProcAddress; CreateFileA, CloseHandle, FlushFileBuffers and GetLastError
+** were imported already; the line is formatted without printf.
 */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -54,12 +67,16 @@ typedef char grst_mode_pin[(GRST_MODE_POINTS == GR_POINTS &&
 /* how long the open-time rdtsc calibration sleeps */
 #define GRST_CALIBRATE_MS 50
 
+/* where a failure is written for the operator: the current directory, else %TEMP% */
+#define GRST_ERR_FILE "glidestats.err"
+
 FxU32        _grStatsOn;        /* the hook sites' test: a session is being counted */
+GrGC        *_grStatsGC;        /* the GC it counts; NULL when none */
 GrStatsState _grStats;          /* its counters */
 
 static int          grstEnv = -1;            /* -1 not read yet, 0 off, 1 on */
 static char         grstPath[MAX_PATH + 1];
-static GrGC        *grstGC;                  /* the GC being counted */
+static HANDLE       grstFile = INVALID_HANDLE_VALUE;   /* the session's stats file */
 static grst_report  grstRep;
 static char         grstExe[MAX_PATH + 1];
 static grst_u64     grstQpf;                 /* QPC ticks per second, 0 = no QPC */
@@ -68,32 +85,125 @@ static DWORD        grstTick0;
 static char         grstLine[GRST_LINE_MAX];
 
 typedef BOOL (WINAPI *grstQpcProc)(LARGE_INTEGER *);
-static grstQpcProc  grstQpc, grstQpfProc;
+typedef BOOL (WINAPI *grstWriteProc)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED);
+typedef DWORD (WINAPI *grstSeekProc)(HANDLE, LONG, PLONG, DWORD);
+static int           grstApiDone;
+static grstQpcProc   grstQpc, grstQpfProc;
+static grstWriteProc grstWrite;
+static grstSeekProc  grstSeek;
 
-/* A failure must be seen: debugger output and GDBG (the line is lost, the
- * app is not). */
+/* kernel32 entry points Glide does not import, resolved once */
 static void
-grstSay(const char *msg)
+grstApi(void)
 {
+  HMODULE k32;
+
+  if (grstApiDone)
+    return;
+  grstApiDone = 1;
+  k32 = GetModuleHandleA("kernel32.dll");
+  if (!k32)
+    return;
+  grstQpc = (grstQpcProc) GetProcAddress(k32, "QueryPerformanceCounter");
+  grstQpfProc = (grstQpcProc) GetProcAddress(k32, "QueryPerformanceFrequency");
+  grstWrite = (grstWriteProc) GetProcAddress(k32, "WriteFile");
+  grstSeek = (grstSeekProc) GetProcAddress(k32, "SetFilePointer");
+}
+
+static HANDLE
+grstOpenAppend(const char *path)
+{
+  return CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                     OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
+/* n bytes at the end of the open file h; 1 = all of them written */
+static int
+grstAppend(HANDLE h, const char *p, DWORD n)
+{
+  DWORD done = 0;
+
+  if (h == INVALID_HANDLE_VALUE || !grstWrite || !grstSeek)
+    return 0;
+  if (grstSeek(h, 0, NULL, FILE_END) == INVALID_SET_FILE_POINTER &&
+      GetLastError() != NO_ERROR)
+    return 0;
+  if (!grstWrite(h, p, n, &done, NULL))
+    return 0;
+  return done == n;
+}
+
+/* A failure the operator has to see without a debugger: the debugger output,
+ * and the same text appended to glidestats.err in the current directory
+ * (else %TEMP%). err: the Windows error, 0 = none. noFiles: at process exit
+ * (DLL_PROCESS_DETACH) only the debugger output - no file is created under
+ * the loader lock. */
+static void
+grstFail(const char *what, DWORD err, int noFiles)
+{
+  char     msg[2 * MAX_PATH + 256];
+  char     tmp[MAX_PATH + 32];
+  grst_buf b;
+  HANDLE   h;
+  DWORD    n;
+
+  b.p = msg;
+  b.left = sizeof(msg);
+  b.overflow = 0;
+  msg[0] = '\0';
+  grst_puts(&b, "glide3x h5 FX_GLIDE_STATS: ");
+  grst_puts(&b, what);
+  if (grstPath[0]) {
+    grst_puts(&b, " [file \"");
+    grst_puts(&b, grstPath);
+    grst_puts(&b, "\"]");
+  }
+  if (err) {
+    grst_puts(&b, " [Windows error ");
+    grst_put_u64(&b, err);
+    grst_puts(&b, "]");
+  }
+  grst_puts(&b, " [pid ");
+  grst_put_u64(&b, GetCurrentProcessId());
+  grst_puts(&b, "]\r\n");
+
   OutputDebugStringA(msg);
   GDBG_INFO(0, "%s", msg);
+  if (noFiles)
+    return;
+
+  grstApi();
+  h = grstOpenAppend(GRST_ERR_FILE);
+  if (h == INVALID_HANDLE_VALUE) {
+    const char *t = getenv("TEMP");
+
+    if (t && *t && strlen(t) < MAX_PATH) {
+      b.p = tmp;
+      b.left = sizeof(tmp);
+      b.overflow = 0;
+      tmp[0] = '\0';
+      grst_puts(&b, t);
+      grst_puts(&b, "\\" GRST_ERR_FILE);
+      if (!b.overflow)
+        h = grstOpenAppend(tmp);
+    }
+  }
+  if (h != INVALID_HANDLE_VALUE) {
+    n = (DWORD) strlen(msg);
+    grstAppend(h, msg, n);
+    CloseHandle(h);
+  }
 }
 
 static int
 grstEnabled(void)
 {
   if (grstEnv < 0) {
-    const char *e = getenv("FX_GLIDE_STATS");
+    const int r = grst_env_path(getenv("FX_GLIDE_STATS"), grstPath, sizeof(grstPath));
 
-    grstEnv = 0;
-    if (e && *e) {
-      if (strlen(e) < sizeof(grstPath)) {
-        strcpy(grstPath, e);
-        grstEnv = 1;
-      } else {
-        grstSay("glide3x h5: FX_GLIDE_STATS is longer than MAX_PATH - STATS OFF\n");
-      }
-    }
+    grstEnv = (r > 0);
+    if (r < 0)
+      grstFail("the value is longer than MAX_PATH - STATS OFF for this process", 0, 0);
   }
   return grstEnv;
 }
@@ -137,18 +247,11 @@ grstHaveTsc(void)
   return (d >> 4) & 1;
 }
 
-/* QueryPerformance* through GetProcAddress (kernel32 has them on every
- * Windows Glide runs on, but a static import would still be a new one), and
- * whether rdtsc may be executed - without a TSC the times are 0. */
+/* The QPC rate, and whether rdtsc may be executed - without a TSC the times
+ * are 0. */
 static void
 grstClockInit(void)
 {
-  HMODULE k32 = GetModuleHandleA("kernel32.dll");
-
-  if (k32 && !grstQpc) {
-    grstQpc = (grstQpcProc) GetProcAddress(k32, "QueryPerformanceCounter");
-    grstQpfProc = (grstQpcProc) GetProcAddress(k32, "QueryPerformanceFrequency");
-  }
   grstQpf = 0;
   if (grstQpc && grstQpfProc) {
     LARGE_INTEGER f;
@@ -193,21 +296,28 @@ grstRefreshHz(int refresh)
   }
 }
 
-/* Writes the session's line and ends it. */
+/* Writes the session's line and ends it. processExit: DLL_PROCESS_DETACH at
+ * process exit - the line still goes out (WriteFile on the handle opened at
+ * the session's start: no C runtime lock, no heap), but a failure is said
+ * only through the debugger output. */
 static void
-grstFinish(const char *end)
+grstFinish(const char *end, int processExit)
 {
-  GrGC    *gc = grstGC;
+  GrGC    *gc = _grStatsGC;
+  HANDLE   f = grstFile;
   grst_u64 q1, t1;
   DWORD    tick1;
   int      n;
-  FILE    *f;
 
   /* nothing below is counted, whatever it calls */
   _grStatsOn = 0;
-  grstGC = NULL;
-  if (!gc)
+  _grStatsGC = NULL;
+  grstFile = INVALID_HANDLE_VALUE;
+  if (!gc) {
+    if (f != INVALID_HANDLE_VALUE)
+      CloseHandle(f);
     return;
+  }
 
   t1 = _grStats.tscOk ? grst_rdtsc() : 0;
   q1 = grstQpcNow();
@@ -229,26 +339,18 @@ grstFinish(const char *end)
   if (n < 0) {
     strcpy(grstLine, "{\"glide_stats\":1,\"error\":\"line too long\"}\n");
     n = (int) strlen(grstLine);
+    grstFail("the line did not fit its buffer - an error line was written instead",
+             0, processExit);
   }
 
-  f = fopen(grstPath, "ab");
-  if (!f) {
-    char     msg[MAX_PATH + 96];
-    grst_buf b;
-
-    b.p = msg;
-    b.left = sizeof(msg);
-    b.overflow = 0;
-    msg[0] = '\0';
-    grst_puts(&b, "glide3x h5: FX_GLIDE_STATS file \"");
-    grst_puts(&b, grstPath);
-    grst_puts(&b, "\" cannot be opened - STATS LOST\n");
-    grstSay(msg);
-    return;
+  if (!grstAppend(f, grstLine, (DWORD) n)) {
+    const DWORD err = GetLastError();
+    grstFail("the line could not be written - this session's STATS ARE LOST", err,
+             processExit);
+  } else {
+    FlushFileBuffers(f);
   }
-  if (fwrite(grstLine, 1, (size_t) n, f) != (size_t) n)
-    grstSay("glide3x h5: FX_GLIDE_STATS short write - the line is incomplete\n");
-  fclose(f);
+  CloseHandle(f);
 }
 
 /* grSstWinOpenExt, after a successful fullscreen open. */
@@ -258,13 +360,26 @@ _grStatsOpen(GrGC *gc)
   SYSTEMTIME st;
   const char *exe, *p;
   DWORD n;
+  HANDLE f;
 
   if (!gc || !grstEnabled())
     return;
   if (_grStatsOn) {
-    if (gc != grstGC)
+    if (gc != _grStatsGC)
       return;                   /* another board's session is being counted */
-    grstFinish("reopen");       /* normally ended at the open's start already */
+    grstFinish("reopen", 0);    /* normally ended at the open's start already */
+  }
+
+  grstApi();
+  if (!grstWrite || !grstSeek) {
+    grstFail("kernel32 has no WriteFile/SetFilePointer - this session is NOT counted", 0, 0);
+    return;
+  }
+  /* opened now: a path that cannot be written is said before the run */
+  f = grstOpenAppend(grstPath);
+  if (f == INVALID_HANDLE_VALUE) {
+    grstFail("the file cannot be opened - this session is NOT counted", GetLastError(), 0);
+    return;
   }
 
   memset(&_grStats, 0, sizeof(_grStats));
@@ -304,12 +419,13 @@ _grStatsOpen(GrGC *gc)
   grstRep.refreshHz = grstRefreshHz(gc->grSstRefresh);
   grstRep.fifoSize = gc->cmdTransportInfo.fifoSize;
 
-  grst_fifo_start(&_grStats, (grst_uptr) gc->cmdTransportInfo.fifoPtr);
   grstTick0 = GetTickCount();
   grstQ0 = grstQpcNow();
   grstT0 = _grStats.tscOk ? grst_rdtsc() : 0;
+  grst_session_start(&_grStats, (grst_uptr) gc->cmdTransportInfo.fifoPtr, grstT0);
 
-  grstGC = gc;
+  grstFile = f;
+  _grStatsGC = gc;
   _grStatsOn = 1;
 }
 
@@ -319,27 +435,54 @@ _grStatsOpen(GrGC *gc)
 void
 _grStatsClose(GrGC *gc, const char *end)
 {
-  if (_grStatsOn && gc && gc == grstGC)
-    grstFinish(end);
+  if (_grStatsOn && gc && gc == _grStatsGC)
+    grstFinish(end, 0);
 }
 
 /* grDrawTriangle while a session is counted: the setup call it makes when
  * off, then what the proc's answer (sent / zero area / backfacing) and the
- * context read after it (anything written at all?) say happened. */
+ * proc's own lost-context test, read before the call as the proc reads it,
+ * say happened. Another GC's triangle is drawn and not counted. */
 void
 _grStatsDrawTriangle(GrGC *gc, const void *a, const void *b, const void *c)
 {
-  const FxI32 r = TRISETUP(a, b, c);
+  int   lostFlag = 0;
+  int   lost;
+  FxI32 r;
 
-  grst_tri_result(&_grStats, r, gc->contextP, gc->state.vData.vSize);
+  if (gc != _grStatsGC) {
+    TRISETUP(a, b, c);
+    return;
+  }
+#ifdef GLIDE_ALT_TAB
+  /* GR_BEGIN_NOFIFOCHECK_RET's test in internal_trisetup */
+  lostFlag = !gc->windowed && gc->lostContext && *gc->lostContext;
+#endif
+  lost = grst_context_lost(gc->contextP, lostFlag);
+  r = TRISETUP(a, b, c);
+  grst_tri_result(&_grStats, r, lost, gc->state.vData.vSize);
 }
 
-/* DllMain DLL_PROCESS_DETACH, before grGlideShutdown closes what is open. */
+/* grBufferSwap, after its swap-pending throttle (spins = its swapSpins, the
+ * throttle entered at _grStats.swapT0), in a counted session on its GC: the
+ * frame ends. */
 void
-_grStatsDetach(void)
+_grStatsSwapEnd(GrGC *gc, unsigned long spins)
 {
-  if (_grStatsOn && grstGC)
-    grstFinish("detach");
+  const grst_u64 now = GRST_TSC();
+
+  grst_swap_wait(&_grStats, now - _grStats.swapT0, spins);
+  grst_frame_end(&_grStats, (grst_uptr) gc->cmdTransportInfo.fifoPtr, now);
+}
+
+/* DllMain DLL_PROCESS_DETACH, before grGlideShutdown closes what is open.
+ * processExit: lpReserved was set - the process is exiting, other threads
+ * are gone wherever they stood. */
+void
+_grStatsDetach(int processExit)
+{
+  if (_grStatsOn && _grStatsGC)
+    grstFinish("detach", processExit);
 }
 
 #endif /* GLIDE_STATS */

@@ -3536,7 +3536,7 @@ _grSstStatus(void)
 
 #if GLIDE_STATS
   /* [retro3dfx STATS] status_reads (each call reads every chip's register) */
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_STATUS]++;
 #endif
 
@@ -3660,13 +3660,13 @@ GR_ENTRY(grFinish, void, (void))
        * hangs the app at exit and the desktop is never restored. */
       FxU32 busyPolls = 0;
 #if GLIDE_STATS
-      /* [retro3dfx STATS] idle_wait: grFinish, and grLfbLock/Unlock's */
+      /* [retro3dfx STATS] idle_wait: grFinish, and grLfbLock/Unlock's (the
+       * entry rdtsc goes to _grStats only when counting this GC) */
       int stOn = 0;
-      grst_u64 stT0 = 0;
 
-      if (GR_STATS_ON()) {
+      if (GR_STATS_GC(gc)) {
         stOn = 1;
-        stT0 = GRST_TSC();
+        _grStats.idleT0 = GRST_TSC();
       }
 #endif
       do {
@@ -3679,7 +3679,7 @@ GR_ENTRY(grFinish, void, (void))
       } while(i < 3);
 #if GLIDE_STATS
       if (stOn)
-        grst_idle_wait(&_grStats, GRST_TSC() - stT0, busyPolls);
+        grst_idle_wait(&_grStats, GRST_TSC() - _grStats.idleT0, busyPolls);
 #endif
     }
 /*

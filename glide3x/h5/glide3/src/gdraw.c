@@ -233,7 +233,7 @@ GR_ENTRY(grDrawPoint, void, (const void *p))
   GDBG_INFO_MORE(gc->myLevel, "(p = 0x%x)\n", p);
 
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_POINTS]++;          /* [retro3dfx STATS] */
 #endif
 
@@ -280,7 +280,7 @@ GR_ENTRY(grDrawLine, void, (const void *a, const void *b))
   vertices[0] = (void *)a; vertices[1] = (void *)b; /* FIXME! */
 
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_LINES]++;           /* [retro3dfx STATS] */
 #endif
 

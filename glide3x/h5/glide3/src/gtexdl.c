@@ -346,7 +346,7 @@ GR_DDFUNC(_grTexDownloadNccTableExt,
   gc->stats.palDownloads++;
   gc->stats.palBytes += (end-start+1)<<2;
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     grst_table(&_grStats, (long) (end - start + 1) << 2);   /* [retro3dfx STATS] */
 #endif
 
@@ -448,7 +448,7 @@ GR_DDFUNC(_grTexDownloadPaletteExt,
   gc->stats.palDownloads++;
   gc->stats.palBytes += ((end - start + 1) << 2);
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     grst_table(&_grStats, (long) (end - start + 1) << 2);   /* [retro3dfx STATS] */
 #endif
 
@@ -665,7 +665,7 @@ GR_EXT_ENTRY(grTexDownloadTableExt,
   GR_BEGIN_NOFIFOCHECK("grTexDownloadTableExt",89);
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x)\n",type,data);
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TEX_TABLE_EXT]++;   /* [retro3dfx STATS] */
 #endif
   GR_CHECK_F(myName, type > GR_TEXTABLE_PALETTE_6666_EXT, "invalid table specified");
@@ -713,7 +713,7 @@ GR_DDFUNC(_grTexDownloadNccTable,
   gc->stats.palDownloads++;
   gc->stats.palBytes += (end-start+1)<<2;
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     grst_table(&_grStats, (long) (end - start + 1) << 2);   /* [retro3dfx STATS] */
 #endif
 
@@ -815,7 +815,7 @@ GR_DDFUNC(_grTexDownloadPalette,
   gc->stats.palDownloads++;
   gc->stats.palBytes += ((end - start + 1) << 2);
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     grst_table(&_grStats, (long) (end - start + 1) << 2);   /* [retro3dfx STATS] */
 #endif
 
@@ -1032,7 +1032,7 @@ GR_ENTRY(grTexDownloadTable,
   GR_BEGIN_NOFIFOCHECK("grTexDownloadTable",89);
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x)\n",type,data);
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TEX_TABLE]++;       /* [retro3dfx STATS] */
 #endif
   GR_CHECK_F(myName, type > GR_TEXTABLE_PALETTE_6666_EXT, "invalid table specified");
@@ -1103,7 +1103,7 @@ _grTexDownloadMipMapLevelPartialTiled(GrChipID_t tmu,
 
 #if GLIDE_STATS
   /* [retro3dfx STATS] a texel download whose bytes are not counted */
-  if (GR_STATS_ON()) {
+  if (GR_STATS_GC(gc)) {
     _grStats.c[GRST_TEX_TILED]++;
     grst_texels(&_grStats, 0);
   }
@@ -1399,7 +1399,7 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
 #define FN_NAME "grTexDownloadMipMapLevelPartial"
   GR_BEGIN_NOFIFOCHECK_RET(FN_NAME, 89);
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TEX_PARTIAL]++;     /* [retro3dfx STATS] */
 #endif
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x, %d,%d,%d, %d,%d 0x%x, %d,%d)\n",
@@ -1676,7 +1676,7 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
 
         gc->stats.texBytes += max_s * (max_t - t + 1) * 4;
 #if GLIDE_STATS
-        if (GR_STATS_ON())              /* [retro3dfx STATS] */
+        if (GR_STATS_GC(gc))              /* [retro3dfx STATS] */
           grst_texels(&_grStats, (long) max_s * (long) (max_t - t + 1) * 4);
 #endif
 
@@ -1726,7 +1726,7 @@ GR_EXT_ENTRY(grTexDownloadMipMapLevelPartialRowExt,
 
   GR_BEGIN_NOFIFOCHECK_RET(FN_NAME, 89);
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TEX_ROWEXT]++;      /* [retro3dfx STATS] */
 #endif
 
@@ -2030,7 +2030,7 @@ GR_EXT_ENTRY(grTexDownloadMipMapLevelPartialRowExt,
 
         gc->stats.texBytes += (max_s-min_s) * (max_t - t + 1) * 4;
 #if GLIDE_STATS
-        if (GR_STATS_ON())              /* [retro3dfx STATS] */
+        if (GR_STATS_GC(gc))              /* [retro3dfx STATS] */
           grst_texels(&_grStats, (long) (max_s - min_s) * (long) (max_t - t + 1) * 4);
 #endif
 

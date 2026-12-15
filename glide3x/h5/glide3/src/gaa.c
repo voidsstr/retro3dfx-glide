@@ -442,7 +442,7 @@ GR_ENTRY(grAADrawTriangle,
                  a,b,c,ab_antialias,bc_antialias,ca_antialias);
 
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TRI_AA]++;          /* [retro3dfx STATS] */
 #endif
 
@@ -465,14 +465,14 @@ GR_ENTRY(grAADrawTriangle,
     j.f = dxAB * dyBC - dxBC * dyAB;
     if ((j.i & 0x7FFFFFFF) == 0) {
 #if GLIDE_STATS
-      if (GR_STATS_ON())
+      if (GR_STATS_GC(gc))
         _grStats.c[GRST_CULL_ZERO]++;   /* [retro3dfx STATS] */
 #endif
       return;
     }
     if ((gc->state.cull_mode != GR_CULL_DISABLE) && (((FxI32)(j.i ^ (gc->state.cull_mode << 31UL))) >= 0)) {
 #if GLIDE_STATS
-      if (GR_STATS_ON())
+      if (GR_STATS_GC(gc))
         _grStats.c[GRST_CULL_BACK]++;   /* [retro3dfx STATS] */
 #endif
       return;

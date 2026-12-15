@@ -13,24 +13,38 @@
 ** redundant register writes or fewer texture downloads inside timed frames
 ** is the lever needs numbers per frame, not samples.
 **
+** The line holds the whole session's totals and, as "steady", the same
+** metrics over the session's longest run of frames WITHOUT a texel download:
+** a session also spans the menu and the level load, whose texture uploads
+** fill the same command FIFO, so the whole-session per-frame averages are not
+** the timed frames' (in a Quake III timedemo the longest download-free run is
+** the demo itself - the uploads end before it, and the main menu drawn after
+** it may upload again).
+**
 ** OFF: the session hooks (grSstWinOpenExt's start and end, grSstWinClose,
 ** DLL_PROCESS_DETACH) are a call that returns at once - the end of the
 ** process's first successful open reads the environment - and every other
-** hook site is
-** `if (GR_STATS_ON())`, one test of the global word _grStatsOn, hinted
-** not-taken. _grStatsOn is nonzero only between a successful grSstWinOpen and
-** its grSstWinClose, and only in a process whose environment had
-** FX_GLIDE_STATS set at its first grSstWinOpen. Nothing the hooks guard
-** writes a register, a FIFO word or Glide state. Everything is under
-** `#if GLIDE_STATS` (the mingw Win32 build); elsewhere it compiles away.
+** hook site is `if (GR_STATS_GC(gc))` (grDrawTriangle's `if
+** (GR_STATS_ON())`): one test of the global word _grStatsOn, hinted
+** not-taken; the comparison with the counted GC is made only after it
+** passed. _grStatsOn is nonzero only between a successful grSstWinOpen and its
+** grSstWinClose, and only in a process whose environment had FX_GLIDE_STATS
+** set at its first grSstWinOpen. Nothing the hooks guard writes a register, a
+** FIFO word or Glide state. Everything is under `#if GLIDE_STATS` (the mingw
+** Win32 build); elsewhere it compiles away.
+**
+** ON: only the GC whose open started the session is counted (_grStatsGC): a
+** second board, a windowed or a surface context in the same process adds
+** nothing, its FIFO wraps included.
 **
 ** This header is Win32-free and Glide-free on purpose: retro-agent's
 ** tests/native/test_glide_stats.c compiles it on the Linux host (the FIFO
 ** byte accounting across a wrap, the per-path triangle partition, the
-** per-frame texture bookkeeping and the JSON line). The parts that need
-** Windows or the GC live in gstats.c and at the hook sites. The formatter
-** (GRST_IMPLEMENTATION) uses no printf: every number is converted here, so
-** the line is identical on the host and in the DLL and needs no import.
+** per-frame texture bookkeeping, the steady run and the JSON line). The parts
+** that need Windows or the GC live in gstats.c and at the hook sites. The
+** formatter (GRST_IMPLEMENTATION) uses no printf: every number is converted
+** here, so the line is identical on the host and in the DLL and needs no
+** import.
 */
 #ifndef __GSTATS_H__
 #define __GSTATS_H__
@@ -145,6 +159,14 @@ enum {
   GRST_N
 };
 
+/* The counters at a frame boundary (the end of a grBufferSwap). */
+typedef struct {
+  grst_u64  frame;           /* frames completed (c[GRST_FRAMES]) */
+  grst_u64  fifo;            /* command FIFO bytes written by then */
+  grst_u64  tsc;             /* rdtsc then; 0 without a TSC */
+  grst_u64  c[GRST_N];
+} grst_snap;
+
 typedef struct {
   grst_u64  c[GRST_N];
 
@@ -157,6 +179,18 @@ typedef struct {
   grst_u64  frameTexBytes;
   grst_u64  texLastFrame;    /* 1-based frame of the last texel download, 0 = none */
   grst_u64  texMaxFrameBytes;
+
+  /* The steady run: the longest run of whole frames with no texel download.
+   * runStart: the end of the last frame that had one (or the session start);
+   * last: the end of the last frame; bestStart..bestEnd: the longest run
+   * closed so far (none while bestEnd.frame == bestStart.frame). */
+  grst_snap runStart, last, bestStart, bestEnd;
+
+  /* Scratch of the wait hooks (MakeRoom, grBufferSwap, grFinish): their
+   * rdtsc at entry, and MakeRoom's gc->stats.fifoStalls at entry. Written
+   * only by a hook that is counting, so the off path keeps no live local. */
+  grst_u64  roomT0, swapT0, idleT0;
+  unsigned long roomStalls0;
 
   int       tscOk;           /* rdtsc may be executed (CPUID's TSC bit, seen at open) */
 } GrStatsState;
@@ -224,21 +258,42 @@ grst_fifo_total(GrStatsState *s, grst_uptr cur)
   return s->fifoBanked + grst_fifo_span(s, s->fifoMark, cur);
 }
 
+/* The same, for a frame-boundary snapshot: no side effect (a pointer behind
+ * its mark is counted once, by the session's grst_fifo_total at the end). */
+GRST_INLINE grst_u64
+grst_fifo_peek(const GrStatsState *s, grst_uptr cur)
+{
+  return s->fifoBanked + ((cur >= s->fifoMark) ? (grst_u64) (cur - s->fifoMark) : 0);
+}
+
 /* --------------------------------------------------------------------------
  * Triangles.
  * -------------------------------------------------------------------------- */
 
+/* Whether grDrawTriangle's setup proc will find the context lost and write
+ * nothing: Glide already knows it (contextP false - grSelectContext then
+ * installs the null procs) or lostFlag, the test the proc itself makes at its
+ * start (GR_BEGIN_NOFIFOCHECK_RET under GLIDE_ALT_TAB: a fullscreen GC whose
+ * *lostContext is set - contextP is refreshed only by MakeRoom and
+ * grSelectContext, neither of which runs while nothing can be written, so it
+ * stays true through an alt-tab). The caller reads both BEFORE the call, as
+ * the proc does. */
+GRST_INLINE int
+grst_context_lost(int contextP, int lostFlag)
+{
+  return !contextP || lostFlag;
+}
+
 /* grDrawTriangle's call of the setup proc returned r: 1 sent (3 vertices in
  * one packet), 0 zero area, -1 backfacing (gxdraw.c internal_trisetup /
- * _grTriCull; the clip-space proc always sends). contextP is read AFTER the
- * call; with it false the packet macros wrote nothing (and the null procs,
- * which answer 0, are installed) - that is not a cull. vsize: bytes a vertex
- * takes in the packet (gc->state.vData.vSize). */
+ * _grTriCull; the clip-space proc always sends). lost (grst_context_lost):
+ * the proc wrote nothing and answered 0 - that is not a cull. vsize: bytes a
+ * vertex takes in the packet (gc->state.vData.vSize). */
 GRST_INLINE void
-grst_tri_result(GrStatsState *s, long r, int contextP, unsigned long vsize)
+grst_tri_result(GrStatsState *s, long r, int lost, unsigned long vsize)
 {
   s->c[GRST_TRI_DT]++;
-  if (!contextP) {
+  if (lost) {
     s->c[GRST_TRI_LOST]++;
     return;
   }
@@ -326,6 +381,16 @@ grst_vertex_array(GrStatsState *s, unsigned long mode, long count,
  * Waits.
  * -------------------------------------------------------------------------- */
 
+/* MakeRoom's read-pointer loop polled `polls` times: its always-on
+ * gc->stats.fifoStalls counts every poll but the one that ends in the
+ * [retro3dfx G3] WEDGE-BREAK (that iteration breaks before the increment), so
+ * the hook passes the counter's advance plus one for a wedge-break. */
+GRST_INLINE unsigned long
+grst_room_polls(unsigned long stallsAdvance, int wedged)
+{
+  return stallsAdvance + (wedged ? 1UL : 0UL);
+}
+
 /* One pass through MakeRoom's read-pointer loop: polls iterations, cycles
  * long, wedged when it ended in the [retro3dfx G3] WEDGE-BREAK. */
 GRST_INLINE void
@@ -363,7 +428,7 @@ grst_idle_wait(GrStatsState *s, grst_u64 cycles, unsigned long busy)
 }
 
 /* --------------------------------------------------------------------------
- * Texture downloads and frames.
+ * Texture downloads, frames and the steady run.
  * -------------------------------------------------------------------------- */
 
 /* A texel download of bytes (negative, from an inverted row range: 0). */
@@ -400,26 +465,122 @@ grst_frame_tex_close(GrStatsState *s, grst_u64 frame)
   }
 }
 
-/* grBufferSwap: the frame in progress ends. */
+/* The counters now, the write pointer at fifoPtr, rdtsc tsc. */
 GRST_INLINE void
-grst_frame_end(GrStatsState *s)
+grst_snap_take(const GrStatsState *s, grst_snap *d, grst_uptr fifoPtr, grst_u64 tsc)
 {
+  int i;
+
+  d->frame = s->c[GRST_FRAMES];
+  d->fifo = grst_fifo_peek(s, fifoPtr);
+  d->tsc = tsc;
+  for (i = 0; i < GRST_N; i++)
+    d->c[i] = s->c[i];
+}
+
+/* The download-free run runStart..last is over: kept if it is the longest. */
+GRST_INLINE void
+grst_run_close(GrStatsState *s)
+{
+  if (s->last.frame > s->runStart.frame &&
+      s->last.frame - s->runStart.frame > s->bestEnd.frame - s->bestStart.frame) {
+    s->bestStart = s->runStart;
+    s->bestEnd = s->last;
+  }
+}
+
+/* The session starts: the write pointer at fifoPtr, rdtsc tsc (0 without
+ * one). The counters must be zero. */
+GRST_INLINE void
+grst_session_start(GrStatsState *s, grst_uptr fifoPtr, grst_u64 tsc)
+{
+  grst_fifo_start(s, fifoPtr);
+  grst_snap_take(s, &s->runStart, fifoPtr, tsc);
+  s->last = s->runStart;
+  s->bestStart = s->runStart;
+  s->bestEnd = s->runStart;
+}
+
+/* grBufferSwap: the frame in progress ends (its swap-throttle wait already
+ * added), the write pointer at fifoPtr, rdtsc tsc. A frame that had a texel
+ * download ends the download-free run before it and starts the next one. */
+GRST_INLINE void
+grst_frame_end(GrStatsState *s, grst_uptr fifoPtr, grst_u64 tsc)
+{
+  const int texFrame = s->frameTexOps != 0;
+
   s->c[GRST_FRAMES]++;
   grst_frame_tex_close(s, s->c[GRST_FRAMES]);
+  if (texFrame) {
+    grst_run_close(s);                  /* it ended with the frame before this */
+    grst_snap_take(s, &s->runStart, fifoPtr, tsc);
+    s->last = s->runStart;
+  } else {
+    grst_snap_take(s, &s->last, fifoPtr, tsc);
+  }
 }
 
 /* The session ends: texel downloads after the last swap belong to frame
- * frames + 1, which never got its swap. */
+ * frames + 1, which never got its swap; the run in progress ends with the
+ * last whole frame. */
 GRST_INLINE void
 grst_session_end(GrStatsState *s)
 {
   grst_frame_tex_close(s, s->c[GRST_FRAMES] + 1);
+  grst_run_close(s);
 }
 
 #ifdef GRST_IMPLEMENTATION
 /* ==========================================================================
- * The JSON line (gstats.c and the host test only).
+ * The environment value and the JSON line (gstats.c and the host test only).
  * ========================================================================== */
+
+GRST_INLINE int
+grst_blank(char ch)
+{
+  return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+}
+
+/* FX_GLIDE_STATS's value as a file name: blanks around it and one pair of
+ * surrounding double quotes removed - `set FX_GLIDE_STATS="C:\x.jsonl"` in a
+ * batch file keeps the quotes in the value, and no file name has them.
+ * Returns 1 with out set, 0 for an empty value (off), -1 when the name does
+ * not fit in size bytes (out is then empty). */
+GRST_INLINE int
+grst_env_path(const char *e, char *out, unsigned int size)
+{
+  const char  *p, *q;
+  unsigned int n, i;
+
+  if (!out || size == 0)
+    return -1;
+  out[0] = '\0';
+  if (!e)
+    return 0;
+  for (p = e; grst_blank(*p); p++)
+    ;
+  for (q = p; *q; q++)
+    ;
+  while (q > p && grst_blank(q[-1]))
+    q--;
+  if (q - p >= 2 && p[0] == '"' && q[-1] == '"') {
+    p++;
+    q--;
+    while (p < q && grst_blank(*p))
+      p++;
+    while (q > p && grst_blank(q[-1]))
+      q--;
+  }
+  n = (unsigned int) (q - p);
+  if (n == 0)
+    return 0;
+  if (n >= size)
+    return -1;
+  for (i = 0; i < n; i++)
+    out[i] = p[i];
+  out[n] = '\0';
+  return 1;
+}
 
 /* What the session knew besides its counters. */
 typedef struct {
@@ -437,7 +598,10 @@ typedef struct {
   grst_u64      fifoBytes;    /* grst_fifo_total() at the end */
 } grst_report;
 
-#define GRST_LINE_MAX 8192
+/* The longest line: every counter at 2^64-1 (20 digits), the exe name all
+ * escapes (MAX_PATH x 6), the steady run - 9,993 bytes (pinned by
+ * test_glide_stats.c with 1 KB to spare). */
+#define GRST_LINE_MAX 16384
 
 typedef struct {
   char        *p;
@@ -601,12 +765,146 @@ grst_metric_ms(grst_buf *b, const char *name, grst_u64 cycles, grst_u64 hz,
   grst_putc(b, '}');
 }
 
+/* "seconds" and "fps" from a wall time in microseconds (0: unknown, null) */
+static void
+grst_put_clock(grst_buf *b, grst_u64 frames, grst_u64 us)
+{
+  grst_key(b, "seconds");
+  if (us)
+    grst_put_milli(b, grst_muldiv(us, 1, 1000));
+  else
+    grst_puts(b, "null");
+  grst_key(b, "fps");
+  if (us)
+    grst_put_milli(b, grst_muldiv(frames, 1000000000UL, us));
+  else
+    grst_puts(b, "null");
+}
+
 static void
 grst_put_2(grst_buf *b, int v)
 {
   if (v < 0) v = 0;
   grst_putc(b, (char) ('0' + (v / 10) % 10));
   grst_putc(b, (char) ('0' + v % 10));
+}
+
+/* Every {"total","per_frame"} metric: c the counters (a run's: differences),
+ * fifoBytes, f the frames to average over, hz the rdtsc rate. sess: the
+ * session's own counters - its scalars (FIFO pointer health, wedge-breaks,
+ * texture frames) go between the metrics; NULL for the steady run. */
+static void
+grst_put_metrics(grst_buf *b, const grst_u64 *c, grst_u64 fifoBytes, grst_u64 f,
+                 grst_u64 hz, const GrStatsState *sess)
+{
+  /* grDrawTriangle calls that did not come from a GR_TRIANGLES array. The
+   * array count can only exceed the grDrawTriangle count in a build whose
+   * grDrawTriangle is not instrumented (the USE_X86 asm one). */
+  const grst_u64  drawtri = (c[GRST_TRI_DT] >= c[GRST_TRI_ARRAY])
+                            ? c[GRST_TRI_DT] - c[GRST_TRI_ARRAY] : 0;
+  const grst_u64  other = c[GRST_TRI_POLY] + c[GRST_TRI_AA];
+  const grst_u64  tris = drawtri + c[GRST_TRI_ARRAY] + c[GRST_TRI_STRIP]
+                         + c[GRST_TRI_FAN] + other;
+
+  grst_metric(b, "tris_total", tris, f);
+  grst_metric(b, "tris_drawtri", drawtri, f);
+  grst_metric(b, "tris_array", c[GRST_TRI_ARRAY], f);
+  grst_metric(b, "tris_strip", c[GRST_TRI_STRIP], f);
+  grst_metric(b, "tris_fan", c[GRST_TRI_FAN], f);
+  grst_metric(b, "tris_other", other, f);
+  grst_metric(b, "tris_other_polygon", c[GRST_TRI_POLY], f);
+  grst_metric(b, "tris_other_aa", c[GRST_TRI_AA], f);
+  grst_metric(b, "tris_culled", c[GRST_CULL_BACK] + c[GRST_CULL_ZERO], f);
+  grst_metric(b, "tris_culled_backface", c[GRST_CULL_BACK], f);
+  grst_metric(b, "tris_culled_zero_area", c[GRST_CULL_ZERO], f);
+  grst_metric(b, "tris_lost_context", c[GRST_TRI_LOST], f);
+  grst_metric(b, "verts", c[GRST_VERTS], f);
+  grst_metric(b, "tri_packets", c[GRST_TRI_PKTS], f);
+  grst_metric(b, "vertex_bytes", c[GRST_VTX_BYTES], f);
+  grst_metric(b, "points", c[GRST_POINTS], f);
+  grst_metric(b, "lines", c[GRST_LINES], f);
+
+  grst_metric(b, "fifo_bytes", fifoBytes, f);
+  grst_metric(b, "fifo_wraps", c[GRST_FIFO_WRAPS], f);
+  if (sess)
+    grst_field_u64(b, "fifo_ptr_backwards", c[GRST_FIFO_BACKWARDS]);
+  grst_metric(b, "fifo_room_waits", c[GRST_ROOM_WAITS], f);
+  grst_metric(b, "fifo_room_spins", c[GRST_ROOM_SPINS], f);
+  grst_metric(b, "fifo_room_polls", c[GRST_ROOM_POLLS], f);
+  grst_metric(b, "fifo_room_wait_cycles", c[GRST_ROOM_CYC], f);
+  grst_metric_ms(b, "fifo_room_wait_ms", c[GRST_ROOM_CYC], hz, f);
+  if (sess)
+    grst_field_u64(b, "fifo_wedge_breaks", c[GRST_ROOM_WEDGE]);
+
+  grst_metric(b, "swap_waits", c[GRST_SWAP_WAITS], f);
+  grst_metric(b, "swap_polls", c[GRST_SWAP_POLLS], f);
+  grst_metric(b, "swap_wait_cycles", c[GRST_SWAP_CYC], f);
+  grst_metric_ms(b, "swap_wait_ms", c[GRST_SWAP_CYC], hz, f);
+  if (sess)
+    grst_field_u64(b, "swap_wedge_breaks", c[GRST_SWAP_WEDGE]);
+
+  grst_metric(b, "idle_waits", c[GRST_IDLE_WAITS], f);
+  grst_metric(b, "idle_busy_polls", c[GRST_IDLE_BUSY], f);
+  grst_metric(b, "idle_wait_cycles", c[GRST_IDLE_CYC], f);
+  grst_metric_ms(b, "idle_wait_ms", c[GRST_IDLE_CYC], hz, f);
+  if (sess)
+    grst_field_u64(b, "idle_wedge_breaks", c[GRST_IDLE_WEDGE]);
+
+  grst_metric(b, "texdl_mipmap", c[GRST_TEX_MIPMAP], f);
+  grst_metric(b, "texdl_level", c[GRST_TEX_LEVEL], f);
+  grst_metric(b, "texdl_partial", c[GRST_TEX_PARTIAL], f);
+  grst_metric(b, "texdl_rowext", c[GRST_TEX_ROWEXT], f);
+  grst_metric(b, "texdl_table", c[GRST_TEX_TABLE], f);
+  grst_metric(b, "texdl_table_partial", c[GRST_TEX_TABLE_PART], f);
+  grst_metric(b, "texdl_table_ext", c[GRST_TEX_TABLE_EXT], f);
+  grst_metric(b, "texdl_table_partial_ext", c[GRST_TEX_TABLE_PEXT], f);
+  grst_metric(b, "texdl_tiled", c[GRST_TEX_TILED], f);
+  grst_metric(b, "texdl_texel_bytes", c[GRST_TEX_BYTES], f);
+  grst_metric(b, "texdl_table_loads", c[GRST_TABLE_LOADS], f);
+  grst_metric(b, "texdl_table_bytes", c[GRST_TABLE_BYTES], f);
+  if (sess) {
+    grst_field_u64(b, "texdl_frames", c[GRST_TEX_FRAMES]);
+    grst_field_u64(b, "texdl_last_frame", sess->texLastFrame);
+    grst_field_u64(b, "texdl_max_frame_bytes", sess->texMaxFrameBytes);
+  }
+
+  grst_metric(b, "validate_state", c[GRST_VALIDATE], f);
+  grst_metric(b, "validate_regs", c[GRST_VALIDATE_REGS], f);
+  grst_metric(b, "status_reads", c[GRST_STATUS], f);
+  grst_metric(b, "lfb_locks", c[GRST_LFB_LOCKS], f);
+}
+
+/* "steady": the longest download-free run of frames - its first and last
+ * frame (1-based), its clock (rdtsc at the run's frame boundaries, null
+ * without a calibrated rate) and every metric over its frames; null when no
+ * whole frame went without a texel download. */
+static void
+grst_put_steady(grst_buf *b, const grst_report *r, const GrStatsState *s)
+{
+  grst_u64 d[GRST_N];
+  grst_u64 n, us = 0;
+  int      i;
+
+  grst_key(b, "steady");
+  if (s->bestEnd.frame <= s->bestStart.frame) {
+    grst_puts(b, "null");
+    return;
+  }
+  n = s->bestEnd.frame - s->bestStart.frame;
+  for (i = 0; i < GRST_N; i++)
+    d[i] = s->bestEnd.c[i] - s->bestStart.c[i];
+  if (r->tscHz && s->bestEnd.tsc > s->bestStart.tsc)
+    us = grst_muldiv(s->bestEnd.tsc - s->bestStart.tsc, 1000000, r->tscHz);
+
+  grst_puts(b, "{\"first_frame\":");
+  grst_put_u64(b, s->bestStart.frame + 1);
+  grst_field_u64(b, "last_frame", s->bestEnd.frame);
+  grst_field_u64(b, "frames", n);
+  grst_put_clock(b, n, us);
+  grst_put_metrics(b, d, (s->bestEnd.fifo >= s->bestStart.fifo)
+                         ? s->bestEnd.fifo - s->bestStart.fifo : 0,
+                   n, r->tscHz, 0);
+  grst_putc(b, '}');
 }
 
 /* The session's one line, '\n' included, NUL-terminated. Returns its length,
@@ -617,16 +915,7 @@ grst_format_line(char *out, unsigned int size, const grst_report *r,
                  const GrStatsState *s)
 {
   grst_buf  b;
-  const grst_u64 *c = s->c;
-  const grst_u64  f = c[GRST_FRAMES];
-  /* grDrawTriangle calls that did not come from a GR_TRIANGLES array. The
-   * array count can only exceed the grDrawTriangle count in a build whose
-   * grDrawTriangle is not instrumented (the USE_X86 asm one). */
-  const grst_u64  drawtri = (c[GRST_TRI_DT] >= c[GRST_TRI_ARRAY])
-                            ? c[GRST_TRI_DT] - c[GRST_TRI_ARRAY] : 0;
-  const grst_u64  other = c[GRST_TRI_POLY] + c[GRST_TRI_AA];
-  const grst_u64  tris = drawtri + c[GRST_TRI_ARRAY] + c[GRST_TRI_STRIP]
-                         + c[GRST_TRI_FAN] + other;
+  const grst_u64  f = s->c[GRST_FRAMES];
 
   if (!out || size < 2)
     return -1;
@@ -670,81 +959,14 @@ grst_format_line(char *out, unsigned int size, const grst_report *r,
   grst_field_u64(&b, "fifo_size", r->fifoSize);
 
   grst_field_u64(&b, "frames", f);
-  grst_key(&b, "seconds");
-  if (r->wallUs)
-    grst_put_milli(&b, grst_muldiv(r->wallUs, 1, 1000));
-  else
-    grst_puts(&b, "null");
-  grst_key(&b, "fps");
-  if (r->wallUs)
-    grst_put_milli(&b, grst_muldiv(f, 1000000000UL, r->wallUs));
-  else
-    grst_puts(&b, "null");
+  grst_put_clock(&b, f, r->wallUs);
   grst_key(&b, "tsc");
   grst_puts(&b, s->tscOk ? "true" : "false");
   grst_field_u64(&b, "tsc_hz", r->tscHz);
   grst_field_u64(&b, "tsc_hz_session", r->tscHzSession);
 
-  grst_metric(&b, "tris_total", tris, f);
-  grst_metric(&b, "tris_drawtri", drawtri, f);
-  grst_metric(&b, "tris_array", c[GRST_TRI_ARRAY], f);
-  grst_metric(&b, "tris_strip", c[GRST_TRI_STRIP], f);
-  grst_metric(&b, "tris_fan", c[GRST_TRI_FAN], f);
-  grst_metric(&b, "tris_other", other, f);
-  grst_metric(&b, "tris_other_polygon", c[GRST_TRI_POLY], f);
-  grst_metric(&b, "tris_other_aa", c[GRST_TRI_AA], f);
-  grst_metric(&b, "tris_culled", c[GRST_CULL_BACK] + c[GRST_CULL_ZERO], f);
-  grst_metric(&b, "tris_culled_backface", c[GRST_CULL_BACK], f);
-  grst_metric(&b, "tris_culled_zero_area", c[GRST_CULL_ZERO], f);
-  grst_metric(&b, "tris_lost_context", c[GRST_TRI_LOST], f);
-  grst_metric(&b, "verts", c[GRST_VERTS], f);
-  grst_metric(&b, "tri_packets", c[GRST_TRI_PKTS], f);
-  grst_metric(&b, "vertex_bytes", c[GRST_VTX_BYTES], f);
-  grst_metric(&b, "points", c[GRST_POINTS], f);
-  grst_metric(&b, "lines", c[GRST_LINES], f);
-
-  grst_metric(&b, "fifo_bytes", r->fifoBytes, f);
-  grst_metric(&b, "fifo_wraps", c[GRST_FIFO_WRAPS], f);
-  grst_field_u64(&b, "fifo_ptr_backwards", c[GRST_FIFO_BACKWARDS]);
-  grst_metric(&b, "fifo_room_waits", c[GRST_ROOM_WAITS], f);
-  grst_metric(&b, "fifo_room_spins", c[GRST_ROOM_SPINS], f);
-  grst_metric(&b, "fifo_room_polls", c[GRST_ROOM_POLLS], f);
-  grst_metric(&b, "fifo_room_wait_cycles", c[GRST_ROOM_CYC], f);
-  grst_metric_ms(&b, "fifo_room_wait_ms", c[GRST_ROOM_CYC], r->tscHz, f);
-  grst_field_u64(&b, "fifo_wedge_breaks", c[GRST_ROOM_WEDGE]);
-
-  grst_metric(&b, "swap_waits", c[GRST_SWAP_WAITS], f);
-  grst_metric(&b, "swap_polls", c[GRST_SWAP_POLLS], f);
-  grst_metric(&b, "swap_wait_cycles", c[GRST_SWAP_CYC], f);
-  grst_metric_ms(&b, "swap_wait_ms", c[GRST_SWAP_CYC], r->tscHz, f);
-  grst_field_u64(&b, "swap_wedge_breaks", c[GRST_SWAP_WEDGE]);
-
-  grst_metric(&b, "idle_waits", c[GRST_IDLE_WAITS], f);
-  grst_metric(&b, "idle_busy_polls", c[GRST_IDLE_BUSY], f);
-  grst_metric(&b, "idle_wait_cycles", c[GRST_IDLE_CYC], f);
-  grst_metric_ms(&b, "idle_wait_ms", c[GRST_IDLE_CYC], r->tscHz, f);
-  grst_field_u64(&b, "idle_wedge_breaks", c[GRST_IDLE_WEDGE]);
-
-  grst_metric(&b, "texdl_mipmap", c[GRST_TEX_MIPMAP], f);
-  grst_metric(&b, "texdl_level", c[GRST_TEX_LEVEL], f);
-  grst_metric(&b, "texdl_partial", c[GRST_TEX_PARTIAL], f);
-  grst_metric(&b, "texdl_rowext", c[GRST_TEX_ROWEXT], f);
-  grst_metric(&b, "texdl_table", c[GRST_TEX_TABLE], f);
-  grst_metric(&b, "texdl_table_partial", c[GRST_TEX_TABLE_PART], f);
-  grst_metric(&b, "texdl_table_ext", c[GRST_TEX_TABLE_EXT], f);
-  grst_metric(&b, "texdl_table_partial_ext", c[GRST_TEX_TABLE_PEXT], f);
-  grst_metric(&b, "texdl_tiled", c[GRST_TEX_TILED], f);
-  grst_metric(&b, "texdl_texel_bytes", c[GRST_TEX_BYTES], f);
-  grst_metric(&b, "texdl_table_loads", c[GRST_TABLE_LOADS], f);
-  grst_metric(&b, "texdl_table_bytes", c[GRST_TABLE_BYTES], f);
-  grst_field_u64(&b, "texdl_frames", c[GRST_TEX_FRAMES]);
-  grst_field_u64(&b, "texdl_last_frame", s->texLastFrame);
-  grst_field_u64(&b, "texdl_max_frame_bytes", s->texMaxFrameBytes);
-
-  grst_metric(&b, "validate_state", c[GRST_VALIDATE], f);
-  grst_metric(&b, "validate_regs", c[GRST_VALIDATE_REGS], f);
-  grst_metric(&b, "status_reads", c[GRST_STATUS], f);
-  grst_metric(&b, "lfb_locks", c[GRST_LFB_LOCKS], f);
+  grst_put_metrics(&b, s->c, r->fifoBytes, f, r->tscHz, s);
+  grst_put_steady(&b, r, s);
 
   grst_puts(&b, "}\n");
 

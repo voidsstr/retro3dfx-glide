@@ -2049,7 +2049,7 @@ GR_DIENTRY(grTexDownloadMipMap, void,
   GR_CHECK_F(FN_NAME, formatMult == 0, "invalid texture format");
 
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TEX_MIPMAP]++;      /* [retro3dfx STATS] */
 #endif
 
@@ -2156,7 +2156,7 @@ GR_DIENTRY(grTexDownloadTablePartial, void,
   GDBG_INFO_MORE(gc->myLevel, "(%d, 0x%X, %d, %d)\n",type,data,start,end);
 
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TEX_TABLE_PART]++;  /* [retro3dfx STATS] */
 #endif
 
@@ -2197,7 +2197,7 @@ GR_DIENTRY(grTexDownloadMipMapLevel, void,
                   format,evenOdd,data);
 
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TEX_LEVEL]++;       /* [retro3dfx STATS] */
 #endif
   /*
@@ -2250,7 +2250,7 @@ GR_EXT_ENTRY(grTexDownloadTablePartialExt, void,
   GDBG_INFO_MORE(gc->myLevel, "(%d, %d, 0x%X, %d, %d)\n",tmu, type,data,start,end);
 
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_TEX_TABLE_PEXT]++;  /* [retro3dfx STATS] */
 #endif
 

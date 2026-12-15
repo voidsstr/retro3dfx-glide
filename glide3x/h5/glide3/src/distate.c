@@ -2389,7 +2389,7 @@ _grValidateState()
 #if GLIDE_STATS
   /* [retro3dfx STATS] validate_state and the size of its main state packet
    * (one test; nothing returns between the context check and here) */
-  if (GR_STATS_ON()) {
+  if (GR_STATS_GC(gc)) {
     _grStats.c[GRST_VALIDATE]++;
     _grStats.c[GRST_VALIDATE_REGS] += reg_cnt;
   }

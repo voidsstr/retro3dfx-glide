@@ -963,7 +963,7 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
 
 #if GLIDE_STATS
         /* [retro3dfx STATS] the pointer goes back to the start here too */
-        if (GR_STATS_ON())
+        if (GR_STATS_GC(gc))
           grst_fifo_wrap(&_grStats, (grst_uptr) gcFifo->fifoPtr, 0,
                          (grst_uptr) gcFifo->fifoStart);
 #endif
@@ -1021,14 +1021,17 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
         /* [retro3dfx STATS] fifo_room_*: time the read-pointer loop below.
          * A pass with room enough tests nothing; one about to poll the card
          * (every chip's read pointer and status: 16 MMIO reads per poll on
-         * the 4-chip V5 6000) tests _grStatsOn once, and stOn after it. */
+         * the 4-chip V5 6000) tests _grStatsOn once, and stOn after the
+         * loop. The polls are the advance of Glide's own always-on
+         * gc->stats.fifoStalls (the loop itself is untouched: no counter of
+         * ours in it), the entry rdtsc and counter go to _grStats only when
+         * counting - off, stOn is the one local. */
         int stOn = 0;
-        grst_u64 stT0 = 0;
-        const FxU32 stChecks0 = checks;
 
-        if ((roomToReadPtr < blockSize) && GR_STATS_ON()) {
+        if ((roomToReadPtr < blockSize) && GR_STATS_GC(gc)) {
           stOn = 1;
-          stT0 = GRST_TSC();
+          _grStats.roomStalls0 = gc->stats.fifoStalls;
+          _grStats.roomT0 = GRST_TSC();
         }
 #endif
         
@@ -1155,9 +1158,10 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
 
 #if GLIDE_STATS
         if (stOn)
-          grst_room_wait(&_grStats, GRST_TSC() - stT0,
-                         /* a GLIDE_DEBUG build resets checks at 1000 */
-                         (checks >= stChecks0) ? checks - stChecks0 : checks,
+          grst_room_wait(&_grStats, GRST_TSC() - _grStats.roomT0,
+                         grst_room_polls((unsigned long) (FxU32) (gc->stats.fifoStalls -
+                                                                 _grStats.roomStalls0),
+                                         stuckPolls > 4000000UL),
                          stuckPolls > 4000000UL);
 #endif
 
@@ -1226,7 +1230,7 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
         /* [retro3dfx STATS] fifo_bytes: bank what the pointer advanced this
          * pass, the jump packet included (the autoBump branch stores its one
          * dword without advancing the pointer) */
-        if (GR_STATS_ON())
+        if (GR_STATS_GC(gc))
           grst_fifo_wrap(&_grStats, (grst_uptr) gc->cmdTransportInfo.fifoPtr,
                          gc->cmdTransportInfo.autoBump ? (unsigned long) sizeof(FxU32) : 0UL,
                          (grst_uptr) gc->cmdTransportInfo.fifoStart);

@@ -1959,7 +1959,7 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t _type, GrBuffer_t buffer,
   GDBG_INFO_MORE(gc->myLevel,"(%d,%d,0x%x)\n", _type, buffer, info);
   
 #if GLIDE_STATS
-  if (GR_STATS_ON())
+  if (GR_STATS_GC(gc))
     _grStats.c[GRST_LFB_LOCKS]++;       /* [retro3dfx STATS] */
 #endif
 

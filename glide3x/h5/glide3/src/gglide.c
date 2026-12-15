@@ -2760,13 +2760,13 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
   {
     FxU32 swapSpins = 0;
 #if GLIDE_STATS
-    /* [retro3dfx STATS] the frame ends here: time the swap-pending throttle */
+    /* [retro3dfx STATS] the frame ends here: time the swap-pending throttle
+     * (the entry rdtsc goes to _grStats only when counting this GC) */
     int stOn = 0;
-    grst_u64 stT0 = 0;
 
-    if (GR_STATS_ON()) {
+    if (GR_STATS_GC(gc)) {
       stOn = 1;
-      stT0 = GRST_TSC();
+      _grStats.swapT0 = GRST_TSC();
     }
 #endif
     while(_grBufferNumPending() > _GlideRoot.environment.swapPendingCount) {
@@ -2780,10 +2780,8 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
       }
     }
 #if GLIDE_STATS
-    if (stOn) {
-      grst_swap_wait(&_grStats, GRST_TSC() - stT0, swapSpins);
-      grst_frame_end(&_grStats);
-    }
+    if (stOn)
+      _grStatsSwapEnd(gc, swapSpins);   /* the wait, the frame, the steady run */
 #endif
   }
   
