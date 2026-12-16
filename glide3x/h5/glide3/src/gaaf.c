@@ -166,14 +166,16 @@ _grAafOpen(GrGC *gc)
   }
 }
 
-/* grSstWinClose, before anything else */
+/* grSstWinClose, before anything else - so before its own check that the
+ * context is one of Glide's: nothing of gc is read unless it is */
 void
 _grAafClose(GrGC *gc)
 {
 #if GLIDE_CHECK_CONTEXT
   /* the close takes hwcResetVideo instead of hwcRestoreVideo then: the board
    * was taken over and its registers are not this program's to touch */
-  if (gc->open && !gc->windowed && gc->lostContext && *gc->lostContext)
+  if (gc >= _GlideRoot.GCs && gc <= _GlideRoot.GCs + MAX_NUM_SST &&
+      gc->open && !gc->windowed && gc->lostContext && *gc->lostContext)
     hwcAafRestoreSkipped(gc->bInfo, "a lost context (alt-tab, or another program took the "
                                     "display)");
 #endif
