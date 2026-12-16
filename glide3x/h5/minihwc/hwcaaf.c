@@ -95,42 +95,13 @@ AAF_SAME(aafChkAaEn,   H5AAF_AACTRL_AA_ENABLE,       SST_AA_CONTROL_AA_ENABLE);
 AAF_SAME(aafChkAaDf,   H5AAF_AACTRL_DISABLE_FIRST,   SST_AA_CONTROL_AA_DISABLE_FIRST);
 
 /* What this build implements, for the 3dfx Control Panel (retro-agent
- * scripts/3dfx/3dfxctl): the Glide twin of the ICD's fxcaps.h, format 1.
- *   RETRO3DFX_CAPS 1                     this Glide declares capabilities
- *   RETRO3DFX_CAP:<VARIABLE>=<value>     this build implements <value>
- *   RETRO3DFX_CAP:<VARIABLE>=*           any value of the documented type
- *   RETRO3DFX_DEFAULT:<VARIABLE>=<value> what this build does when it is absent
- * The panel takes a marker only as a WHOLE C string - a NUL before it, a NUL
- * after it - of [A-Za-z0-9_.:=*+- ]. Separate literals are not enough: the
- * linker put one straight after h5aafilter.h's tables (a 0xff before it, so
- * it was invisible), which is why the markers are ONE blob that starts with a
- * NUL and separates every marker with one. `used` keeps it in the image; the
- * AA log prints it once per process. No other literal of this Glide starts
- * with these prefixes. */
-static const char hwcAafCaps[]
-#ifdef __GNUC__
-  __attribute__((used))
-#endif
-  =
-  "\0RETRO3DFX_CAPS 1"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_FILTER=stock"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_FILTER=qx_sharp"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_FILTER=qx_smooth"
-  "\0RETRO3DFX_DEFAULT:FX_GLIDE_AA_FILTER=stock"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=0"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=auto"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=-0.25"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=-0.5"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=-0.75"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=-1.0"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=-1.5"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=-2.0"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA_LOD_BIAS=*"
-  "\0RETRO3DFX_DEFAULT:FX_GLIDE_AA_LOD_BIAS=0"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA8_ROOKS=0"
-  "\0RETRO3DFX_CAP:FX_GLIDE_AA8_ROOKS=1"
-  "\0RETRO3DFX_DEFAULT:FX_GLIDE_AA8_ROOKS=0"
-  "\0";                              /* + the literal's own NUL: the blob ends in two */
+ * scripts/3dfx/3dfxctl): the AA filters' RETRO3DFX_CAP / RETRO3DFX_DEFAULT
+ * markers are a group of the build's ONE capability table, gcaps.h's
+ * r3dfx_caps_blob (defined in gosd.c; extern here). This file carried a table
+ * of its own, hwcAafCaps, until the 094g integration: merged with the
+ * overlay's, that was a second "RETRO3DFX_CAPS 1" header in one DLL. The AA
+ * log prints the whole table once per process (aafLogCapsOnce). */
+#include "gcaps.h"
 
 FxU32 hwcAafOn;
 
@@ -497,23 +468,33 @@ aafIoOf(hwcBoardInfo *b)
 static void
 aafLogCapsOnce(void)
 {
-  char caps[1024];
-  unsigned long used = 0, n, i;
+  /* gcaps.h's blob: a NUL, then NUL-separated markers, ended by an empty one.
+   * The whole table (every switch's group) is longer than one AA log line
+   * (aafEmit cuts a line at its 1024-byte buffer, the time stamp included), so
+   * a marker that would not fit starts a "caps (more):" line: none is cut. */
+  char caps[768];
+  unsigned long used = 0, n, lines = 0;
+  const char *m;
   if (aafCapsLogged)
     return;
   aafCapsLogged = 1;
   caps[0] = '\0';
-  /* the blob: a NUL, then NUL-separated markers, ended by an empty one */
-  for (i = 1; i < sizeof hwcAafCaps && hwcAafCaps[i]; i += n + 1) {
-    n = (unsigned long) strlen(hwcAafCaps + i);
-    if (used + n + 2 >= sizeof caps)
-      break;
+  for (m = r3dfx_caps_blob + 1; *m; m += n + 1) {
+    n = (unsigned long) strlen(m);
+    if (used && used + n + 2 >= sizeof caps) {
+      hwcAafLog(lines++ ? "caps (more): %s" : "caps: %s", caps);
+      used = 0;
+      caps[0] = '\0';
+    }
+    if (n + 2 >= sizeof caps)
+      continue;                       /* no marker is this long (the tests cap them at 96) */
     if (used)
       caps[used++] = ' ';
-    memcpy(caps + used, hwcAafCaps + i, n + 1);
+    memcpy(caps + used, m, n + 1);
     used += n;
   }
-  hwcAafLog("caps: %s", caps);
+  if (used)
+    hwcAafLog(lines ? "caps (more): %s" : "caps: %s", caps);
 }
 
 /* the diagnostics, read only once a filter is about to be written */

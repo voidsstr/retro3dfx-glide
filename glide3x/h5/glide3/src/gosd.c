@@ -58,6 +58,9 @@
 #include "fxglide.h"
 #include "fxcmd.h"
 #include "gosd.h"
+/* the build's ONE capability table is defined here and nowhere else
+ * (gcaps.h): every other reader - minihwc/hwcaaf.c - sees an extern */
+#define GCAPS_DEFINE
 #include "gcaps.h"
 
 /* gosd.h's copies of the register bits and API values are h3defs.h's / glide.h's */
