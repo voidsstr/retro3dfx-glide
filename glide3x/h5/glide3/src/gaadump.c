@@ -512,6 +512,13 @@ aadCapture(GrGC *gc, const GrLfbInfo_t *info, int lockMode, unsigned long n)
                   : gc->textureBuffer.on ? "rendering into a texture buffer" : "the context was lost");
     return;
   }
+  /* an LFB read never meets a filtered feeder: the arming refused any
+   * FX_GLIDE_AA_FILTER, and the AAF's own state says so again here (software) */
+  if (hwcAafFilterRunning(b)) {
+    hwcAafLogDump(0, "dump: %s:%lu frame %lu REFUSED - an AA resolve filter is running on this "
+                  "board: no LFB read", aad.trigger, n, aad.frame);
+    return;
+  }
   if ((unsigned long) gc->state.screen_width != aad.w ||
       (unsigned long) gc->state.screen_height != aad.h ||
       (unsigned long) b->h3pixelSize != aad.bpp || !info->lfbPtr ||
