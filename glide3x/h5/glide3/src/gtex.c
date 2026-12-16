@@ -2453,6 +2453,7 @@ GR_ENTRY(grTexLodBiasValue, void,
   /* Sign extend it. */
   lodBias = ((lodBias << (32-6)) >> (32-6));
   lodBias += _GlideRoot.environment.lodBias;
+  if (_grAafLodAdd && gc->grPixelSample > 1) lodBias += _grAafLodAdd; /* [retro3dfx AAF] */
   if(lodBias > 0x1f) lodBias = 0x1f;
   else if(lodBias < -0x20) lodBias = -0x20;
   /* Mask it back off. */

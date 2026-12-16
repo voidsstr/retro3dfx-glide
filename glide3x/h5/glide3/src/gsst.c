@@ -2376,6 +2376,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
       return 0;
     }
     hwcTrace("winopen: hwcInitVideo returned", 0, 0);
+    if (hwcAafOn) _grAafOpen(gc); /* [retro3dfx AAF] */
 
     /* Restore the function specializations if the user is trying to
      * recover. This only resets the non-null environment. The actual
@@ -3204,6 +3205,7 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
 
   if (!gc)
     return FXFALSE;
+  if (hwcAafOn) _grAafClose(gc); /* [retro3dfx AAF] */
 
   /* NB: The gc that is being closed is the passed gc not the
    * currently selected gc. This must be setup before the
