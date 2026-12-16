@@ -3153,6 +3153,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
       }
     }
 
+    if (_grOsdMode) _grOsdOpen(gc); /* [retro3dfx OSD] */
     GR_END();
   }
   
@@ -3215,6 +3216,7 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
    * crashes' will ensue). 
    */
   setThreadValue((unsigned long)gc);
+  if (_grOsdMode) _grOsdClose(gc); /* [retro3dfx OSD] */
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
   /* free splashscreen DLL */

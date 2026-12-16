@@ -310,6 +310,7 @@ GR_ENTRY(grDrawTriangle, void, (const void *a, const void *b, const void *c))
     GR_BEGIN_NOFIFOCHECK_NORET("grDrawTriangle",92);
 #endif /* GLIDE_DEBUG */
     GDBG_INFO_MORE(gc->myLevel,"(0x%x,0x%x,0x%x)\n",a,b,c);
+    GR_OSD_TRI(gc); /* [retro3dfx OSD] counted before the setup: TRISETUP stays a tail call */
     TRISETUP(a, b, c);
 #if GLIDE_DEBUG
     /* HackAlert: Nuke the fifo ptr checking stuff here if we're just

@@ -2956,6 +2956,18 @@ _grSpinFifo(FxI32 n);
 
 void
 _grShamelessPlug(void);
+/* FX_GLIDE_OSD: the on-screen statistics overlay (gosd.c, gosd.h) */ /* [retro3dfx OSD] */
+extern FxU32 _grOsdMode; /* [retro3dfx OSD] */
+extern FxU32 _grOsdTriCount; /* [retro3dfx OSD] */
+void _grOsdEnv(void); /* [retro3dfx OSD] */
+void _grOsdOpen(GrGC *gc); /* [retro3dfx OSD] */
+void _grOsdClose(GrGC *gc); /* [retro3dfx OSD] */
+void _grOsdSwap(void); /* [retro3dfx OSD] */
+#if GLIDE_USE_C_TRISETUP /* [retro3dfx OSD] the asm setup counts every triangle already */
+#define GR_OSD_TRI(__gc) do { if (_grOsdTriCount) (__gc)->stats.trisProcessed++; } while (0) /* [retro3dfx OSD] */
+#else /* [retro3dfx OSD] */
+#define GR_OSD_TRI(__gc) /* [retro3dfx OSD] */
+#endif /* [retro3dfx OSD] */
 
 FxBool
 _grSstDetectResources(void);
