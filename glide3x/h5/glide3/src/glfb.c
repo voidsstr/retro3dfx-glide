@@ -478,7 +478,7 @@ _grAaLfbReadOptIn(void)
 		movl	%1, %%edi	\n\
 		cmpl	$2, %%ecx	\n\
 		jb	4f		\n\
-		testl	$1, %%edi	\n\
+		testl	$4, %%edi	\n\
 		jz	2f		\n\
 		movl	(%%esi), %%eax	\n\
 		addl	$4, %%esi	\n\
@@ -958,7 +958,7 @@ extern void MMX_DSTLINE4(FxU32 *src, FxU32 *dst, FxU32 width);
 		movl	%1, %%edi	\n\
 		cmpl	$2, %%ecx	\n\
 		jb	4f		\n\
-		testl	$1, %%edi	\n\
+		testl	$4, %%edi	\n\
 		jz	2f		\n\
 		movl	(%%esi), %%eax	\n\
 		addl	$4, %%esi	\n\
