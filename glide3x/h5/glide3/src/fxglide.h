@@ -2964,7 +2964,7 @@ void _grOsdOpen(GrGC *gc); /* [retro3dfx OSD] */
 void _grOsdClose(GrGC *gc); /* [retro3dfx OSD] */
 void _grOsdSwap(void); /* [retro3dfx OSD] */
 #if GLIDE_USE_C_TRISETUP /* [retro3dfx OSD] the asm setup counts every triangle already */
-#define GR_OSD_TRI(__gc) if (_grOsdTriCount) (__gc)->stats.trisProcessed++ /* [retro3dfx OSD] */
+#define GR_OSD_TRI(__gc) do { if (_grOsdTriCount) (__gc)->stats.trisProcessed++; } while (0) /* [retro3dfx OSD] */
 #else /* [retro3dfx OSD] */
 #define GR_OSD_TRI(__gc) /* [retro3dfx OSD] */
 #endif /* [retro3dfx OSD] */

@@ -18,7 +18,9 @@
 **                      and longest frame time, triangles and texture downloads
 **                      (count and KB) per frame, chips/SLI/AA, the mode.
 **   FX_GLIDE_OSD_KEY   a virtual-key code (decimal or 0x-hex) that shows and
-**                      hides it; polled with GetAsyncKeyState once per swap.
+**                      hides it; polled with GetAsyncKeyState once per swap -
+**                      its "pressed since" bit too, so a press and release
+**                      between two swaps (UIKEY, a quick tap) toggles it.
 **   FX_GLIDE_OSD_POS   tl (default) / tr / bl / br.
 **
 ** WHAT A FRAME COSTS when on (gosd.h's header says why it is not an LFB write):
@@ -298,17 +300,28 @@ osdLogSwitches(const char *when)
   osdLog(&s);
 }
 
-/* the capability table (gcaps.h): referenced here, so it stays in the image */
+/* the capability table (gcaps.h): referenced here, so it stays in the image.
+ * One NUL-led blob; its markers run from r3dfx_caps_blob + 1 to an empty one.
+ * A marker that would not fit the line starts a new one: none is ever cut. */
 static void
 osdLogCaps(void)
 {
   osdStr s;
-  int i;
+  const char *m;
   s.n = 0;
   osdS(&s, "glide3x h5 caps:");
-  for (i = 0; r3dfx_caps[i]; i++) {
+  for (m = r3dfx_caps_blob + 1; *m; ) {
+    int len = 0;
+    while (m[len])
+      len++;
+    if (s.n + 1 + len > (int) sizeof(s.b) - 3) {
+      osdLog(&s);
+      s.n = 0;
+      osdS(&s, "glide3x h5 caps (more):");
+    }
     osdS(&s, " ");
-    osdS(&s, r3dfx_caps[i]);
+    osdS(&s, m);
+    m += len + 1;               /* past this marker's NUL */
   }
   osdLog(&s);
 }
@@ -459,6 +472,8 @@ _grOsdOpen(GrGC *gc)
     gosd_stats_init(&osd.st, osdFreq);
     osd.gc = gc;
     osd.visible = 1;
+    if (osdEnv.key)             /* a press from before the session is not one in it */
+      gosd_key_prime(&osd.keyDown, (unsigned short) GetAsyncKeyState((int) osdEnv.key));
     osdRebuild();
     _grOsdTriCount = (osdEnv.mode == GOSD_FULL);
     osdS(&s, " (timer ");
@@ -678,8 +693,9 @@ _grOsdSwap(void)
   }
   osd.swaps++;
   if (osdEnv.key) {
-    const int down = (GetAsyncKeyState((int) osdEnv.key) & 0x8000) != 0;
-    if (gosd_key_edge(&osd.keyDown, down)) {
+    /* both bits: a press and release between two swaps (UIKEY) sets only the low one */
+    const unsigned ks = (unsigned short) GetAsyncKeyState((int) osdEnv.key);
+    if (gosd_key_poll(&osd.keyDown, ks)) {
       osd.visible = !osd.visible;
       osd.toggles++;
     }
