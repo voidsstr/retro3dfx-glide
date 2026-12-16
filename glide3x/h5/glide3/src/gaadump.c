@@ -33,14 +33,27 @@
 **     cfgAADepthBufferAperture of every chip (HWCEXT_PCI_OP reads, the pair
 **     the pig loop reads at every SLI/AA open) must be exactly the vendor
 **     recipe's for the open's shape, and what they were at the open;
-**   - RETRO_GLIDE_AA_DUMP_REGS >= 1: the 10 video registers per chip the AAF
-**     open reads (h5AafReadChip), chip 0's vidCurrOverlayStartAddr, every
-**     chip's cfgVideoCtrl0; = 2 (ATTENDED only): + vidMaxRGBDelta, the slaves'
-**     vidCurrOverlayStartAddr, cfgVideoCtrl1/2, cfgSliLfbCtrl, cfgSliAAMisc.
+**   - at the open, the master's vidProcCfg (Glide's own hwcInitVideo and
+**     hwcGammaTable read it at every open): 2X mode and a running scaler are
+**     refused; the slaves' vidProcCfg too, but only with vcr-kmd
+**     Diag\AaDumpSlaveRegs = 1 (the lead sets it once impl-quincunx's Round B
+**     read the slaves' video registers clean - nothing had before);
+**   - RETRO_GLIDE_AA_DUMP_REGS (default 0 = none of these): 1 = the 10 video
+**     registers per chip the AAF open reads (h5AafReadChip) and every chip's
+**     cfgVideoCtrl0 - needs Diag\AaDumpSlaveRegs = 1; 2 (ATTENDED only) = +
+**     vidCurrOverlayStartAddr, vidMaxRGBDelta, cfgVideoCtrl1/2, cfgSliLfbCtrl,
+**     cfgSliAAMisc. Each register read is announced by its own flushed line.
 ** It WRITES no register: no MMIO store, no config write, no DAC address. Every
 ** hardware step is announced first by a disk-flushed "dump: step:" line in
 ** C:\glideaa.log (FX_GLIDE_AA_LOG, the AA filters' log) and a FX_GLIDE_TRACE
 ** step, so a freeze names the read it died in.
+**
+** THE GUARD. When the dump finds an AA LFB read unsafe on this open - the read
+** controls are not the vendor recipe's (at the open or before a read), the
+** SLI/AA shape was never read on .124, or a scaler runs on a chip - it reads
+** nothing AND every READ lock of that open is released at once and refused
+** (FXFALSE: a failed lock is legal Glide, as SLIAA-GUARD relies on), so the
+** engine's own read (RETRO_GLIDE_AA_LFB_READ=1 is set) does not happen either.
 **
 ** Files (in RETRO_GLIDE_AA_DUMP, never overwritten), per dump of frame F:
 **   fF_glide_readback.raw/.json  the bytes the read returned = what glReadPixels
@@ -97,7 +110,7 @@ static const aadReg aadIoRegs[] = {
   { "vidOverlayDvdyOffset",         offsetof(SstIORegs, vidOverlayDvdyOffset), 1, 1 },
   { "vidDesktopOverlayStride",      offsetof(SstIORegs, vidDesktopOverlayStride), 1, 1 },
   { "vidPixelBufThold",             offsetof(SstIORegs, vidPixelBufThold), 1, 1 },
-  { "vidCurrOverlayStartAddr",      offsetof(SstIORegs, vidCurrOverlayStartAddr), 1, 2 },
+  { "vidCurrOverlayStartAddr",      offsetof(SstIORegs, vidCurrOverlayStartAddr), 2, 2 },
   { "vidMaxRGBDelta",               offsetof(SstIORegs, vidMaxRGBDelta), 2, 2 },
 };
 #define AAD_IO_N (sizeof aadIoRegs / sizeof aadIoRegs[0])
@@ -120,13 +133,13 @@ typedef BOOL   (WINAPI *aadVFreeProc)(LPVOID, SIZE_T, DWORD);
 static struct {
   /* ---- the switches, read once at Glide's init ---- */
   char          dir[H5AAD_DIR_MAX + 8];
-  char          rawAt[48], rawMax[16], rawRegs[16], rawAs[32], rawAtt[16], rawFilter[48];
+  char          rawAt[48], rawMax[16], rawRegs[16], rawAs[32], rawAtt[16], rawEnv[16], rawFilter[48];
   char          tag[H5AAD_TAG_MAX + 1];
   int           lfbReadOptIn;
   h5AadAt       at;
-  int           atOk, maxOk, regsOk, asOk, attOk;
+  int           atOk, maxOk, regsOk, asOk, attOk, envOk;
   unsigned long max;
-  int           regs, asLayout, attended;
+  int           regs, asLayout, attended, envelopeOff;
   unsigned long asChip;
   int           screenshotKey, a0ReadAbort, aafFilter;
   char          envOverlay[16], envBright[24], envContrast[24], envDacFix[16];
@@ -138,6 +151,10 @@ static struct {
   aadVAllocProc valloc;
   aadVFreeProc  vfree;
   unsigned long dumps;            /* dumps written (or attempted) this process */
+  /* ---- the guard: an open whose AA LFB read the dump found unsafe ---- */
+  GrGC         *guardGc;          /* its READ locks are released and refused */
+  char          guardWhy[200];
+  unsigned long guardRefused;
   /* ---- the armed open ---- */
   GrGC         *gc;               /* NULL: not armed */
   int           shape;
@@ -148,7 +165,10 @@ static struct {
   h5AadPre      preOpen;
   unsigned long swaps;            /* grBufferSwap calls of this open, counted at their top */
   unsigned long locks;            /* ICD-shaped READ locks of the back buffer this open */
-  int           inOwnLock;        /* swap:<n>: our own grLfbLock is in progress */
+  int           inOwnLock;        /* our own grLfbLock / grLfbUnlock is in progress */
+  int           slaveGate;        /* Diag\AaDumpSlaveRegs = 1 at the open */
+  int           openProcRead[AAD_CHIPS];
+  unsigned long openProc[AAD_CHIPS];  /* each chip's vidProcCfg as the open read it */
   /* ---- a capture waiting for its unlock ---- */
   int           pending, pendingLock;
   unsigned long frame, trigN;
@@ -279,6 +299,39 @@ aadSamePre(const h5AadPre *a, const h5AadPre *b)
   return 1;
 }
 
+/* ---- the guard ---------------------------------------------------------------------
+ * The dump found an AA LFB read unsafe on this open: every READ lock of it is
+ * released at once and refused from now on - the engine's own read
+ * (RETRO_GLIDE_AA_LFB_READ=1) included. Cleared by this context's close or the
+ * next open. */
+static void
+aadGuard(GrGC *gc, const char *why)
+{
+  const int first = aad.guardGc != gc;
+  aad.guardGc = gc;
+  if (first)
+    aad.guardRefused = 0;
+  aadCopy(aad.guardWhy, sizeof aad.guardWhy, why);
+  hwcAafLogDump(1, "dump: GUARD - every READ lock of this open is released and refused (FXFALSE), the "
+                "engine's own read included: %s", aad.guardWhy);
+}
+
+/* a READ lock Glide has just granted, given back and refused: the lock is
+ * released through the public unlock (the writes the application's own unlock
+ * would make, nothing else), so the caller sees a failed lock and reads nothing */
+static FxBool
+aadRefuseRead(GrBuffer_t buffer)
+{
+  aad.guardRefused++;
+  if (aad.guardRefused <= 8)
+    hwcAafLogDump(1, "dump: guard: READ lock %lu of buffer %lu released and REFUSED - %s",
+                  aad.guardRefused, (unsigned long) buffer, aad.guardWhy);
+  aad.inOwnLock = 1;
+  grLfbUnlock(GR_LFB_READ_ONLY, buffer);
+  aad.inOwnLock = 0;
+  return FXFALSE;
+}
+
 /* ---- the switches ---------------------------------------------------------------- */
 
 void
@@ -299,6 +352,7 @@ _grAadEnv(void)
   aadCopy(aad.rawRegs, sizeof aad.rawRegs, getenv("RETRO_GLIDE_AA_DUMP_REGS"));
   aadCopy(aad.rawAs, sizeof aad.rawAs, getenv("RETRO_GLIDE_AA_DUMP_AS"));
   aadCopy(aad.rawAtt, sizeof aad.rawAtt, getenv("RETRO_GLIDE_AA_DUMP_ATTENDED"));
+  aadCopy(aad.rawEnv, sizeof aad.rawEnv, getenv("RETRO_GLIDE_AA_DUMP_ENVELOPE_OFF"));
   h5AadTag(getenv("RETRO_GLIDE_AA_DUMP_TAG"), aad.tag, sizeof aad.tag);
   aad.atOk = h5AadParseAt(aad.rawAt, &aad.at);
   aad.maxOk = h5AadParseMax(aad.rawMax, &aad.max);
@@ -306,6 +360,8 @@ _grAadEnv(void)
   aad.asOk = h5AadParseAs(aad.rawAs, &aad.asLayout, &aad.asChip);
   aad.attended = h5AadFlag(aad.rawAtt, &known);
   aad.attOk = known;
+  aad.envelopeOff = h5AadFlag(aad.rawEnv, &known);
+  aad.envOk = known;
   /* the switches that lead to forbidden reads or writes: Glide reads them
    * with hwcGetenv (environment, HKCU, HKLM glide key) - so are they */
   aad.screenshotKey = GETENV("FX_GLIDE_SCREENSHOT_KEY") != NULL;
@@ -337,6 +393,15 @@ aadForgetOpen(const char *why)
   aad.pending = 0;
 }
 
+/* the origin the frame is drawn with: the last grSstOrigin's argument (the
+ * open's own until the application calls it - assertDefaultState makes that
+ * call in every open), not gc->state.origin, which is the open's argument */
+static int
+aadOriginLL(GrGC *gc)
+{
+  return gc->state.stateArgs.grSstOriginArgs.origin == GR_ORIGIN_LOWER_LEFT;
+}
+
 /* grSstWinOpenExt, at the end of a successful open (after the AAF open and
  * aaCtrl from the jitter row) */
 void
@@ -345,25 +410,35 @@ _grAadOpen(GrGC *gc)
   hwcBoardInfo *b = gc->bInfo;
   h5AadFacts f;
   const char *why;
-  char buf[200];
-  unsigned long v, back;
+  char buf[200], st[160];
+  unsigned long v, back, c;
+  int shape;
 
   aadApi();
   if (aad.gc)
     aadForgetOpen("open: an open that never closed");
+  if (aad.guardGc == gc) {        /* this context opened again: the guard was its last open's */
+    aad.guardGc = NULL;
+    aad.guardRefused = 0;
+  }
   hwcAafLogFilesForDump();        /* the log files, here at an open - never at exit */
   hwcAafLogDump(0, "dump: open: RETRO_GLIDE_AA_DUMP=%s RETRO_GLIDE_AA_LFB_READ=%s AT=%s MAX=%s "
-                "REGS=%s AS=%s ATTENDED=%s TAG=%s | %lu chips, %lu samples, SLI %lu, %lu "
-                "sample(s)/chip, %lux%lu, %lu bytes/pixel, origin %s, jitter row %lu",
+                "REGS=%s AS=%s ATTENDED=%s ENVELOPE_OFF=%s TAG=%s | %lu chips, %lu samples, SLI %lu, "
+                "%lu sample(s)/chip, %lux%lu, %lu bytes/pixel, origin %s, jitter row %lu",
                 aad.dir, aad.lfbReadOptIn ? "1" : "(not 1)", aadShown(aad.rawAt),
                 aadShown(aad.rawMax), aadShown(aad.rawRegs), aadShown(aad.rawAs),
-                aadShown(aad.rawAtt), aad.tag[0] ? aad.tag : "(none)",
+                aadShown(aad.rawAtt), aadShown(aad.rawEnv), aad.tag[0] ? aad.tag : "(none)",
                 (unsigned long) gc->chipCount, (unsigned long) gc->grPixelSample,
                 (unsigned long) gc->sliCount, (unsigned long) gc->grSamplesPerChip,
                 (unsigned long) gc->state.screen_width, (unsigned long) gc->state.screen_height,
-                (unsigned long) b->h3pixelSize,
-                gc->state.origin == GR_ORIGIN_LOWER_LEFT ? "lower-left" : "upper-left",
+                (unsigned long) b->h3pixelSize, aadOriginLL(gc) ? "lower-left" : "upper-left",
                 (unsigned long) gc->sampleOffsetIndex);
+  shape = h5AadShape((unsigned long) gc->chipCount, (unsigned long) gc->grPixelSample,
+                     (unsigned long) gc->sliCount, (unsigned long) gc->grSamplesPerChip);
+  /* an SLI/AA shape no AA LFB read ever ran on: the dump refuses below, and
+   * with the read opt-in set the engine's READ locks are refused too */
+  if (shape == H5AAD_SHAPE_OTHER && aad.lfbReadOptIn)
+    aadGuard(gc, "no AA LFB read has run on this SLI/AA shape on .124 (proven: cfg 6, 7, 8 on 4 chips)");
   if (aad.dumps >= aad.max && aad.maxOk) {
     hwcAafLogDump(0, "dump: REFUSED - this process has made its %lu dump(s) (RETRO_GLIDE_AA_DUMP_MAX)",
                   aad.dumps);
@@ -381,17 +456,21 @@ _grAadOpen(GrGC *gc)
     f.dirExists = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
   }
   f.atOk = aad.atOk;
+  f.atKind = aad.at.kind;
   f.maxOk = aad.maxOk;
   f.regsOk = aad.regsOk;
   f.regs = aad.regs;
   f.asOk = aad.asOk;
   f.attendedOk = aad.attOk;
   f.attended = aad.attended;
+  f.envelopeOffOk = aad.envOk;
+  f.envelopeOff = aad.envelopeOff;
   f.screenshotKey = aad.screenshotKey;
   f.a0ReadAbort = aad.a0ReadAbort;
   f.aafFilter = aad.aafFilter;
   f.killPresent = aadDiag("AaDump", &f.kill);
   f.recipePresent = aadDiag("SliAAVendorRecipe", &f.recipe);
+  f.slaveRegsPresent = aadDiag("AaDumpSlaveRegs", &f.slaveRegs);
   f.windowed = gc->windowed ? 1 : 0;
   f.forced32 = gc->state.forced32BPP ? 1 : 0;
   f.chips = (unsigned long) gc->chipCount;
@@ -417,11 +496,43 @@ _grAadOpen(GrGC *gc)
   }
 
   /* the hardware facts: the master's vidProcCfg (Glide's own hwcInitVideo and
-   * hwcGammaTable read it at every open) for the 2X bit, and the free space */
-  aadStep("dump: open - master vidProcCfg read (2X mode)", 0, 0);
-  if (aadIoRead(b, 0, offsetof(SstIORegs, vidProcCfg), &v))
+   * hwcGammaTable read it at every open) for the 2X bit and a running scaler;
+   * the slaves' only once Round B proved their video registers readable */
+  memset(aad.openProcRead, 0, sizeof aad.openProcRead);
+  aad.slaveGate = f.slaveRegsPresent && f.slaveRegs == 1;
+  aadStep("dump: open - master vidProcCfg read (2X mode, a running scaler)", 0, 0);
+  if (aadIoRead(b, 0, offsetof(SstIORegs, vidProcCfg), &v)) {
+    aad.openProc[0] = v;
+    aad.openProcRead[0] = 1;
     f.video2x = (v & H5AAF_VPC_2X_MODE) != 0;
-  aad.shape = h5AadShape(f.chips, f.pixelSample, f.sli, f.samplesPerChip);
+  }
+  if (aad.slaveGate && shape != H5AAD_SHAPE_PLAIN)
+    for (c = 1; c < b->pciInfo.numChips && c < AAD_CHIPS; c++) {
+      _snprintf(st, sizeof st, "dump: open - chip %lu vidProcCfg read (a scaler left running; "
+                "Diag\\AaDumpSlaveRegs = 1)", c);
+      st[sizeof st - 1] = '\0';
+      aadStep(st, c, offsetof(SstIORegs, vidProcCfg));
+      if (aadIoRead(b, c, offsetof(SstIORegs, vidProcCfg), &v)) {
+        aad.openProc[c] = v;
+        aad.openProcRead[c] = 1;
+      }
+    }
+  else if (shape != H5AAD_SHAPE_PLAIN)
+    hwcAafLogDump(0, "dump: open - the slaves' scalers are NOT read: Diag\\AaDumpSlaveRegs is not 1 "
+                  "(their video registers were never read on this board before Round B) - only "
+                  "this process's own filter state is checked (no FX_GLIDE_AA_FILTER; the AAF's "
+                  "hwcAafFilterRunning before every read)");
+  for (c = 0; c < AAD_CHIPS; c++)
+    if (aad.openProcRead[c] && (why = h5AadScalerWhyNot(aad.openProc[c])) != NULL) {
+      _snprintf(buf, sizeof buf, "chip %lu: %s (vidProcCfg %08lx) - an LFB read never meets a running "
+                "scaler", c, why, aad.openProc[c]);
+      buf[sizeof buf - 1] = '\0';
+      hwcAafLogDump(1, "dump: REFUSED - %s", buf);
+      if (shape != H5AAD_SHAPE_PLAIN)
+        aadGuard(gc, buf);
+      return;
+    }
+  aad.shape = shape;
   if (aad.diskFree) {
     ULARGE_INTEGER avail, total, freeAll;
     char root[4];
@@ -459,7 +570,10 @@ _grAadOpen(GrGC *gc)
   if (aad.shape != H5AAD_SHAPE_PLAIN) {
     aadReadPre(b, &aad.preOpen, "open - AA read controls, config reads every chip");
     if ((why = h5AadPreWhyNot(aad.shape, &aad.preOpen, &aad.lay, buf, sizeof buf)) != NULL) {
-      hwcAafLogDump(0, "dump: REFUSED - the AA read controls are not the proven state: %s", why);
+      hwcAafLogDump(1, "dump: REFUSED - the AA read controls are not the proven state: %s", why);
+      _snprintf(st, sizeof st, "the AA read controls at the open are not the vendor recipe's: %s", why);
+      st[sizeof st - 1] = '\0';
+      aadGuard(gc, st);
       return;
     }
   } else
@@ -481,24 +595,34 @@ _grAadOpen(GrGC *gc)
   aad.inOwnLock = 0;
   aad.originLLOpen = gc->state.origin == GR_ORIGIN_LOWER_LEFT;
   hwcAafLogDump(1, "dump: ARMED - %s %s, up to %lu dump(s) this process (%lu made), shape %s, "
-                "REGS %d, AS %s:%lu, %lu MB free / %lu MB needed - the read is: %s",
+                "REGS %d, AS %s:%lu, slave registers %s, envelope %s, %lu MB free / %lu MB needed - "
+                "the read is: %s",
                 aad.at.kind == H5AAD_AT_LOCK ? "inside the application's READ lock(s)"
                                              : "the dump's own READ lock at swap(s)",
                 aadShown(aad.rawAt), aad.max, aad.dumps,
                 aad.shape == H5AAD_SHAPE_CFG6 ? "cfg 6" : aad.shape == H5AAD_SHAPE_CFG7 ? "cfg 7" :
                 aad.shape == H5AAD_SHAPE_CFG8 ? "cfg 8" : "no multi-chip AA", aad.regs,
-                h5AadAsName(aad.asLayout), aad.asChip, f.freeMB, f.needMB,
+                h5AadAsName(aad.asLayout), aad.asChip,
+                aad.slaveGate ? "proven (Diag\\AaDumpSlaveRegs = 1)" : "NOT read (Diag\\AaDumpSlaveRegs not 1)",
+                aad.envelopeOff ? "OFF (ATTENDED)" : "kept (32 bpp, <= 1024x768)", f.freeMB, f.needMB,
                 h5AadShapeMerge(aad.shape));
 }
 
 /* ---- the capture (inside a READ lock of the back buffer) -------------------------- */
 
-static void
+/* 1 = captured (the files wait for the unlock), 0 = refused (nothing read),
+ * -1 = refused because an AA LFB read is UNSAFE here: the guard is set, and the
+ * lock it was called in must be given back and refused */
+#define AAD_CAPTURED  1
+#define AAD_SKIPPED   0
+#define AAD_UNSAFE  (-1)
+
+static int
 aadCapture(GrGC *gc, const GrLfbInfo_t *info, int lockMode, unsigned long n)
 {
   hwcBoardInfo *b = gc->bInfo;
   unsigned long c, row;
-  char buf[200];
+  char buf[200], st[200];
   const char *why;
 
   aad.frame = lockMode ? aad.swaps + 1 : n;
@@ -510,14 +634,19 @@ aadCapture(GrGC *gc, const GrLfbInfo_t *info, int lockMode, unsigned long n)
     hwcAafLogDump(0, "dump: %s:%lu frame %lu REFUSED - %s", aad.trigger, n, aad.frame,
                   gc->windowed ? "windowed" : gc->state.forced32BPP ? "forced 32 bpp"
                   : gc->textureBuffer.on ? "rendering into a texture buffer" : "the context was lost");
-    return;
+    return AAD_SKIPPED;
   }
   /* an LFB read never meets a filtered feeder: the arming refused any
-   * FX_GLIDE_AA_FILTER, and the AAF's own state says so again here (software) */
+   * FX_GLIDE_AA_FILTER and a scaler the open read running, and the AAF's own
+   * state says so again here (software) */
   if (hwcAafFilterRunning(b)) {
-    hwcAafLogDump(0, "dump: %s:%lu frame %lu REFUSED - an AA resolve filter is running on this "
-                  "board: no LFB read", aad.trigger, n, aad.frame);
-    return;
+    hwcAafLogDump(1, "dump: %s:%lu frame %lu REFUSED - an AA resolve filter is running on this "
+                  "board: NOTHING READ", aad.trigger, n, aad.frame);
+    if (aad.shape != H5AAD_SHAPE_PLAIN) {
+      aadGuard(gc, "an AA resolve filter is running on this board (the AAF's own state)");
+      return AAD_UNSAFE;
+    }
+    return AAD_SKIPPED;
   }
   if ((unsigned long) gc->state.screen_width != aad.w ||
       (unsigned long) gc->state.screen_height != aad.h ||
@@ -527,7 +656,7 @@ aadCapture(GrGC *gc, const GrLfbInfo_t *info, int lockMode, unsigned long n)
                   "x%lu, stride %lu)", aad.trigger, n, aad.frame,
                   (unsigned long) gc->state.screen_width, (unsigned long) gc->state.screen_height,
                   (unsigned long) b->h3pixelSize, (unsigned long) info->strideInBytes);
-    return;
+    return AAD_SKIPPED;
   }
   /* the precondition, again, before the read: exactly what the open saw, and
    * the back buffer of THIS frame (the indices cycle at every swap) inside it */
@@ -541,8 +670,14 @@ aadCapture(GrGC *gc, const GrLfbInfo_t *info, int lockMode, unsigned long n)
       why = "they differ from the values read at the open";
     if (why) {
       hwcAafLogDump(1, "dump: %s:%lu frame %lu REFUSED - the AA read controls are not the proven "
-                    "state: %s - NOTHING READ", aad.trigger, n, aad.frame, why);
-      return;
+                    "state: %s - the dump read NOTHING, and this READ lock is given back and "
+                    "refused: the engine's own read does not happen either", aad.trigger, n,
+                    aad.frame, why);
+      _snprintf(st, sizeof st, "the AA read controls before a read are not the vendor recipe's: %s",
+                why);
+      st[sizeof st - 1] = '\0';
+      aadGuard(gc, st);
+      return AAD_UNSAFE;
     }
   } else
     memset(&aad.preNow, 0, sizeof aad.preNow);
@@ -569,12 +704,13 @@ aadCapture(GrGC *gc, const GrLfbInfo_t *info, int lockMode, unsigned long n)
     aad.rowY[row] = (unsigned long) _GlideRoot.environment.aaYOffset[aad.rowIdx][row];
   }
   aad.aaDisable = (unsigned long) gc->state.grEnableArgs.aaMultisampleDisableCount;
-  aad.originLL = gc->state.origin == GR_ORIGIN_LOWER_LEFT;
+  aad.originLL = aadOriginLL(gc);  /* the origin this frame was drawn with */
   aad.tick = (unsigned long) GetTickCount();
   GetLocalTime(&aad.when);
   aad.pending = 1;
   aad.pendingLock = lockMode;
   aad.dumps++;                    /* counted at the capture: a write that fails is not retried */
+  return AAD_CAPTURED;
 }
 
 /* ---- the registers (REGS >= 1): after the READ lock is released, every one a
@@ -585,16 +721,29 @@ aadReadRegs(GrGC *gc)
 {
   hwcBoardInfo *b = gc->bInfo;
   unsigned long c, i;
+  char st[160];
   if (aad.regs < 1)
     return;
+  if (!aad.slaveGate) {           /* the arming refused this; said again, never guessed */
+    hwcAafLogDump(1, "dump: register reads SKIPPED - REGS %d without Diag\\AaDumpSlaveRegs = 1",
+                  aad.regs);
+    return;
+  }
   for (c = 0; c < b->pciInfo.numChips && c < AAD_CHIPS; c++) {
-    aadStep("dump: register reads, video IO page (reg=chip val=REGS)", c, (unsigned long) aad.regs);
     for (i = 0; i < AAD_IO_N; i++)
-      if ((c ? aadIoRegs[i].tierSlave : aadIoRegs[i].tierMaster) <= aad.regs)
+      if ((c ? aadIoRegs[i].tierSlave : aadIoRegs[i].tierMaster) <= aad.regs) {
+        _snprintf(st, sizeof st, "dump: register read - chip %lu video IO %s (reg=chip val=offset)", c,
+                  aadIoRegs[i].name);
+        st[sizeof st - 1] = '\0';
+        aadStep(st, c, aadIoRegs[i].off);
         aad.ioRead[c][i] = aadIoRead(b, c, aadIoRegs[i].off, &aad.io[c][i]);
-    aadStep("dump: register reads, config (reg=chip val=REGS)", c, (unsigned long) aad.regs);
+      }
     for (i = 0; i < AAD_CFG_N; i++)
       if ((c ? aadCfgRegs[i].tierSlave : aadCfgRegs[i].tierMaster) <= aad.regs) {
+        _snprintf(st, sizeof st, "dump: register read - chip %lu config %s (reg=chip val=offset)", c,
+                  aadCfgRegs[i].name);
+        st[sizeof st - 1] = '\0';
+        aadStep(st, c, aadCfgRegs[i].off);
         aad.cfg[c][i] = hwcReadConfigRegister(b, (FxU32) c, (FxU32) aadCfgRegs[i].off);
         aad.cfgRead[c][i] = 1;
       }
@@ -668,7 +817,8 @@ aadJsCommon(h5AadJs *j, GrGC *gc, const char *kind, unsigned int crc)
   h5AadJsU(j, "sli", (unsigned long) gc->sliCount);
   h5AadJsU(j, "samples_per_chip", (unsigned long) gc->grSamplesPerChip);
   h5AadJsU(j, "analog", (unsigned long) gc->bInfo->h3analogSli);
-  h5AadJsS(j, "origin", aad.originLL ? "lower-left" : "upper-left");
+  h5AadJsS(j, "origin", aad.originLL ? "lower-left" : "upper-left");      /* as drawn */
+  h5AadJsS(j, "origin_at_open", aad.originLLOpen ? "lower-left" : "upper-left");
   h5AadJsS(j, "merge", h5AadShapeMerge(aad.shape));
   if (crc || !strcmp(kind, "glide_readback") || !strncmp(kind, "chip", 4)) {
     char x[12];
@@ -839,10 +989,15 @@ aadWrite(GrGC *gc, int readRegs)
     h5AadJsClose(&js, '}');
   }
   h5AadJsClose(&js, '}');
+  h5AadJsB(&js, "slave_regs_gate", aad.slaveGate);
   h5AadJsOpen(&js, "chip", '[');
   for (c = 0; c < b->pciInfo.numChips && c < AAD_CHIPS; c++) {
     h5AadJsOpen(&js, 0, '{');
     h5AadJsU(&js, "chip", c);
+    h5AadJsOpen(&js, "at_open", '{');   /* read by the open (the 2X / scaler checks) */
+    if (aad.openProcRead[c])
+      h5AadJsX(&js, "vidProcCfg", aad.openProc[c]);
+    h5AadJsClose(&js, '}');
     h5AadJsOpen(&js, "io", '{');
     for (i = 0; i < AAD_IO_N; i++)
       if (aad.ioRead[c][i])
@@ -880,7 +1035,10 @@ aadWrite(GrGC *gc, int readRegs)
   h5AadJsU(&js, "nway_sli", (unsigned long) b->h3nwaySli);
   h5AadJsU(&js, "sli_band_height", (unsigned long) b->h3sliBandHeight);
   h5AadJsS(&js, "origin_at_open", aad.originLLOpen ? "lower-left" : "upper-left");
+  h5AadJsS(&js, "origin_drawn", aad.originLL ? "lower-left" : "upper-left");
   h5AadJsS(&js, "SSTH3_OVERLAYMODE", aad.envOverlay[0] ? aad.envOverlay : 0);
+  h5AadJsB(&js, "attended", aad.attended);
+  h5AadJsB(&js, "envelope_off", aad.envelopeOff);
   h5AadJsB(&js, "aaf_on", hwcAafOn ? 1 : 0);
   h5AadJsB(&js, "aaf_filter_running", hwcAafFilterRunning(b));
   h5AadJsClose(&js, '}');
@@ -919,6 +1077,11 @@ _grAadLock(FxBool rv, GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMo
            GrOriginLocation_t origin, FxBool pixelPipeline, GrLfbInfo_t *info)
 {
   GR_DCL_GC;
+  /* the guard: an open whose AA LFB read the dump found unsafe reads nothing -
+   * any READ lock of it (NOIDLE too) is given back at once and refused */
+  if (rv && aad.guardGc && gc == aad.guardGc && !aad.inOwnLock &&
+      (type & ~GR_LFB_NOIDLE) == GR_LFB_READ_ONLY)
+    return aadRefuseRead(buffer);
   if (!rv || !aad.gc || gc != aad.gc || aad.inOwnLock || !info)
     return rv;
   /* the ICD's read and nothing else: an idle READ lock of the back buffer,
@@ -939,7 +1102,8 @@ _grAadLock(FxBool rv, GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMo
                   "skipped", aad.locks, aad.dumps);
     return rv;
   }
-  aadCapture(gc, info, 1, aad.locks);
+  if (aadCapture(gc, info, 1, aad.locks) == AAD_UNSAFE)
+    return aadRefuseRead(buffer);   /* nothing was read: the engine reads nothing either */
   return rv;
 }
 
@@ -974,9 +1138,17 @@ _grAadSwap(GrGC *gc)
                   "skipped", aad.swaps, aad.dumps);
     return;
   }
-  if (gc->windowed || gc->lockPtrs[GR_LFB_READ_ONLY] != (unsigned long) -1) {
+  if (gc->windowed || gc->lockPtrs[GR_LFB_READ_ONLY] != (unsigned long) -1 ||
+      gc->lockPtrs[GR_LFB_WRITE_ONLY] != (unsigned long) -1) {
     hwcAafLogDump(0, "dump: swap:%lu REFUSED - %s", aad.swaps,
-                  gc->windowed ? "windowed" : "the application holds a READ lock");
+                  gc->windowed ? "windowed" : gc->lockPtrs[GR_LFB_READ_ONLY] != (unsigned long) -1
+                  ? "the application holds a READ lock"
+                  : "the application holds a WRITE lock (a READ lock would change the lfbMode it "
+                    "writes through)");
+    return;
+  }
+  if (aad.guardGc == gc) {
+    hwcAafLogDump(0, "dump: swap:%lu REFUSED - the guard is set: %s", aad.swaps, aad.guardWhy);
     return;
   }
   /* the ICD's own lock, exactly its arguments */
@@ -991,7 +1163,7 @@ _grAadSwap(GrGC *gc)
     hwcAafLogDump(1, "dump: swap:%lu REFUSED - Glide did not grant the READ lock", aad.swaps);
     return;
   }
-  aadCapture(gc, &info, 0, aad.swaps);
+  (void) aadCapture(gc, &info, 0, aad.swaps);   /* UNSAFE: the guard is set, the lock goes back */
   aad.inOwnLock = 1;
   grLfbUnlock(GR_LFB_READ_ONLY, GR_BUFFER_BACKBUFFER);
   aad.inOwnLock = 0;
@@ -1005,6 +1177,12 @@ _grAadSwap(GrGC *gc)
 void
 _grAadClose(GrGC *gc)
 {
+  if (aad.guardGc && gc == aad.guardGc) {
+    hwcAafLogDump(0, "dump: close - the guard refused %lu READ lock(s) of this open (%s)",
+                  aad.guardRefused, aad.guardWhy);
+    aad.guardGc = NULL;
+    aad.guardRefused = 0;
+  }
   if (!aad.gc || gc != aad.gc)
     return;
   if (aad.pending)
