@@ -799,6 +799,8 @@ void hwcCalcSipValue(hwcBoardInfo *bInfo, FxU32 chipNum, FxU32 *nandChain, FxU32
 
 #if GL_X86
 void hwcSetCPUInfo (_p_info *cpuInfo);
+/* [retro3dfx CPU-PATH] one line to the opt-in RETRO_GLIDE_MAPLOG */
+void hwcLogCpuPath (const char *line);
 #endif
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
