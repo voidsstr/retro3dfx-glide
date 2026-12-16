@@ -1992,7 +1992,13 @@ GR_EXT_ENTRY(grTexDownloadMipMapLevelPartialRowExt,
          * other formats keep their column - h5partialrow.h. */
         widthSel = (FxU32) h5PartialRowWidthSel(formatSel, widthSel, (unsigned long) max_s);
 
-        gc->stats.texBytes += (max_s-min_s) * (max_t - t + 1) * 4;
+        /* [retro3dfx PARTIALROW-TEXBYTES] count the dwords handed to the
+         * download routine, as grTexDownloadMipmapLevelPartial does: in the
+         * uncompressed branch min_s is BYTES and max_s DWORDS, so
+         * (max_s-min_s) went NEGATIVE for a row starting past about a quarter
+         * of its level (our ICD's sub-rectangle rows: Quake II's lightmaps),
+         * and the FxU32 counter - FX_GLIDE_OSD's TEX line - ran backwards */
+        gc->stats.texBytes += max_s * (max_t - t + 1) * 4;
 
         (*((*gc->archDispatchProcs.texDownloadProcs)[formatSel][widthSel]))
           (gc, baseAddress, max_s, t, max_t, data);
