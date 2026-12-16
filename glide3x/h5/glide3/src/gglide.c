@@ -2893,6 +2893,7 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
 #endif
 
   gc->stats.bufferSwaps++;
+  if (hwcAafOn) _grAafSwap(gc); /* [retro3dfx AAF] */
   
   /* Hey, guess what: If we don't put this freaky NOP/Flush here
    * things turn up missing (the initial help screen in test25,

@@ -754,6 +754,7 @@
 #include <h3cinit.h>
 #include <minihwc.h>
 #include "hwcio.h"
+#include "hwcaaf.h" /* [retro3dfx AAF] */
 #include "setmode.h"
 
 #ifdef __WIN32__
@@ -5988,6 +5989,7 @@ hwcRestoreVideo(hwcBoardInfo *bInfo)
   hwcTrace("close: hwcRestoreVideo - idle wait, all chips", bInfo->pciInfo.numChips, 0);
   if (!hwcIdleHardwareWithTimeout(bInfo)) {
     hwcTrace("close: NOT idle - register restore skipped, releasing exclusive", 0, 0);
+    if (hwcAafOn) hwcAafRestoreSkipped(bInfo, "the board never went idle"); /* [retro3dfx AAF] */
     GDBG_INFO(80, FN_NAME ": hardware not idle - skipping register restore, releasing exclusive\n");
 #if defined(FX_GLIDE_NAPALM) && defined(HWC_EXT_INIT) && defined(HWC_MINIVDD_HACK)
     /* [retro3dfx SLIAA-GUARD] ...and that skips the SLI/AA disable escape
@@ -6017,6 +6019,7 @@ hwcRestoreVideo(hwcBoardInfo *bInfo)
 
   /* disable the CMD fifo */
   HWC_CAGP_STORE(bInfo->regInfo, cmdFifo0.baseSize, 0);
+  if (hwcAafOn) hwcAafRestore(bInfo, "close"); /* [retro3dfx AAF] */
 
   /* reset pci registers */
 #ifdef FX_GLIDE_NAPALM

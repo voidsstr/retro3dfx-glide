@@ -2368,6 +2368,14 @@ extern void wat_trisetup (void *gc, const void *a, const void *b, const void *c)
 
 void GR_CDECL
 _grValidateState();
+/* FX_GLIDE_AA_FILTER / FX_GLIDE_AA_LOD_BIAS / FX_GLIDE_AA8_ROOKS: the AA resolve filters (gaaf.c, minihwc/hwcaaf.c, minihwc/h5aafilter.h) */ /* [retro3dfx AAF] */
+extern FxU32 hwcAafOn; /* [retro3dfx AAF] */
+extern FxI32 _grAafLodAdd; /* [retro3dfx AAF] */
+void  hwcAafEnv(void); /* [retro3dfx AAF] */
+void  _grAafOpen(GrGC *gc); /* [retro3dfx AAF] */
+void  _grAafClose(GrGC *gc); /* [retro3dfx AAF] */
+void  _grAafSwap(GrGC *gc); /* [retro3dfx AAF] */
+void  _grAafOrigin(GrGC *gc, FxU32 origin); /* [retro3dfx AAF] */
 
 void FX_CSTYLE
 _grDrawVertexList(FxU32 pktype, FxU32 type, FxI32 mode, FxI32 count, void *pointers);

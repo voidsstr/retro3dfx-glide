@@ -233,6 +233,7 @@ GLIDE_OBJECTS = \
 	gsst.o \
 	gtex.o \
 	gtexdl.o \
+	gaaf.o \
 	xtexdl_def.o
 
 ifeq ($(USE_DRAWTRI_ASM),1)
@@ -273,6 +274,7 @@ GLIDE_OBJECTS += \
 	../../minihwc/hwcio.o \
 	../../minihwc/gdebug.o \
 	../../minihwc/minihwc.o \
+	../../minihwc/hwcaaf.o \
 	../../minihwc/win_mode.o
 
 TEXUS_SOURCES = \
