@@ -224,6 +224,7 @@ GLIDE_OBJECTS = \
 	ditex.o \
 	gsfc.o \
 	gbanner.o \
+	gosd.o \
 	gerror.o \
 	gaa.o \
 	gdraw.o \

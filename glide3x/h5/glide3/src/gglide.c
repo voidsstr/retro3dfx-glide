@@ -2674,6 +2674,7 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
   /* optionally display the 3Dfx powerfield logo overlay */
   if (_GlideRoot.environment.shamelessPlug) _grShamelessPlug();
 #endif
+  if (_grOsdMode) _grOsdSwap(); /* [retro3dfx OSD] */
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
   if (_GlideRoot.environment.aaToggleKey) {
