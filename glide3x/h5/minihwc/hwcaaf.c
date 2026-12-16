@@ -378,27 +378,33 @@ hwcAafEnv(void)
 }
 
 /* HKLM\SYSTEM\CurrentControlSet\Services\vcrmp\Diag\AaFilter (REG_DWORD):
- * returns 1 and *val when present */
+ * the read's state - h5AafDiagState: absent, a DWORD, or UNREADABLE (there but
+ * not a 4-byte REG_DWORD, or a read that failed: the kill switch fails closed).
+ * *val, *type, *size and the two Win32 results are what the open line shows. */
 static int
-aafDiagAaFilter(unsigned long *val)
+aafDiagAaFilter(unsigned long *val, unsigned long *type, unsigned long *size, long *openErr,
+                long *queryErr)
 {
 #ifdef __WIN32__
   HKEY h;
-  DWORD type = 0, v = 0, sz = sizeof(v);
-  int present = 0;
-  if (RegOpenKeyA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\vcrmp\\Diag", &h) ==
-      ERROR_SUCCESS) {
-    if (RegQueryValueExA(h, "AaFilter", NULL, &type, (LPBYTE) &v, &sz) == ERROR_SUCCESS &&
-        type == REG_DWORD && sz == sizeof(v)) {
-      present = 1;
-      *val = (unsigned long) v;
-    }
+  DWORD t = 0, v = 0, sz = sizeof(v);
+  LONG o, q = ERROR_SUCCESS;
+  o = RegOpenKeyA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\vcrmp\\Diag", &h);
+  if (o == ERROR_SUCCESS) {
+    q = RegQueryValueExA(h, "AaFilter", NULL, &t, (LPBYTE) &v, &sz);
     RegCloseKey(h);
   }
-  return present;
+  *val = (unsigned long) v;
+  *type = (unsigned long) t;
+  *size = o == ERROR_SUCCESS ? (unsigned long) sz : 0UL;   /* nothing read: 0 bytes */
+  *openErr = (long) o;
+  *queryErr = (long) q;
+  return h5AafDiagState((long) o, (long) q, (unsigned long) t, (unsigned long) sz);
 #else
-  (void) val;
-  return 0;
+  *val = *type = *size = 0;
+  *openErr = 2;                 /* no registry: absent */
+  *queryErr = 0;
+  return H5AAF_DIAG_ABSENT;
 #endif
 }
 
@@ -560,9 +566,10 @@ hwcAafOpen(hwcBoardInfo *b, FxU32 chips, FxU32 pixelSample, FxU32 sliCount,
   aafBoard *s = aafBoardOf(b);
   h5AafState *st;
   h5AafIo io;
-  unsigned long diag = 1, analog, i, mapped;
-  int diagPresent;
-  char buf[200], why[200];
+  unsigned long diag = 1, diagType = 0, diagSize = 0, analog, i, mapped;
+  long diagOpenErr = 0, diagQueryErr = 0;
+  int diagState;
+  char buf[200], why[200], diagShown[160];
   const char *w;
 
   memset(out, 0, sizeof(*out));
@@ -584,26 +591,32 @@ hwcAafOpen(hwcBoardInfo *b, FxU32 chips, FxU32 pixelSample, FxU32 sliCount,
   st->yRes = b->vidInfo.yRes;
   io = aafIoOf(b);
   analog = b->h3analogSli ? 1 : 0;
-  diagPresent = aafDiagAaFilter(&diag);
+  diagState = aafDiagAaFilter(&diag, &diagType, &diagSize, &diagOpenErr, &diagQueryErr);
   hwcTrace("aafilter: open (reg=filter<<8|rooks<<4|kill val=lod mode<<8|lod quarters&0xff)",
            ((FxU32) aafFilter << 8) | ((FxU32) aafRooks << 4) |
-           (h5AafKilled(diagPresent, diag) ? 1u : 0u),
+           (h5AafKilled(diagState, diag) ? 1u : 0u),
            ((FxU32) aafLodMode << 8) | ((FxU32) aafLodNumber & 0xffu));
 
   hwcAafLog("open: FX_GLIDE_AA_FILTER=%s%s FX_GLIDE_AA_LOD_BIAS=%s%s FX_GLIDE_AA8_ROOKS=%s%s "
-            "Diag\\AaFilter=%s%lu | board %lu: %lu chips (board %lu), %lu samples, SLI %lu, "
+            "Diag\\AaFilter=%s | board %lu: %lu chips (board %lu), %lu samples, SLI %lu, "
             "%lu sample(s)/chip, analog %lu, %lux%lu, origin %s",
             aafShown(aafRawFilter), aafFilterKnown ? "" : " [unknown word: stock merge]",
             aafShown(aafRawLod), aafLodKnown ? "" : " [unknown value: no bias]",
             aafShown(aafRawRooks), aafRooksKnown ? "" : " [unknown value: off]",
-            diagPresent ? "" : "(absent)", diagPresent ? diag : 0UL,
+            h5AafDiagShown(diagShown, sizeof diagShown, diagState, diag, diagType, diagSize,
+                           diagOpenErr, diagQueryErr),
             (unsigned long) b->boardNum, (unsigned long) chips,
             (unsigned long) b->pciInfo.numChips, (unsigned long) pixelSample,
             (unsigned long) sliCount, (unsigned long) samplesPerChip, analog, st->xRes, st->yRes,
             lowerLeft ? "lower-left" : "upper-left");
 
-  if (h5AafKilled(diagPresent, diag)) {
-    hwcAafLog("open: REFUSED - Diag\\AaFilter = 0 (the kill switch): no scaler write, stock jitter");
+  if (h5AafKilled(diagState, diag)) {
+    if (diagState == H5AAF_DIAG_UNREADABLE)
+      hwcAafLog("open: REFUSED - Diag\\AaFilter is set but is not a 4-byte REG_DWORD, or could not "
+                "be read: the kill switch fails closed - no scaler write, stock jitter. Store it "
+                "with REGWRITE ... REG_DWORD, or delete the VALUE");
+    else
+      hwcAafLog("open: REFUSED - Diag\\AaFilter = 0 (the kill switch): no scaler write, stock jitter");
     goto lod;
   }
   if (taaArmed) {
@@ -653,8 +666,8 @@ hwcAafOpen(hwcBoardInfo *b, FxU32 chips, FxU32 pixelSample, FxU32 sliCount,
           hwcAafLog("open: ACTIVE %s (%lu register writes)", st->lay.name, st->writes);
         } else
           hwcAafLog("open: %s NOT active - %s", st->lay.name,
-                    st->boardChanged ? "BOARD STATE CHANGED (see above): set Diag\\AaFilter=0 and "
-                                       "reboot before another AA round"
+                    st->boardChanged ? "BOARD STATE CHANGED (see above): set Diag\\AaFilter=0 "
+                                       "(REG_DWORD) and reboot before another AA round"
                                      : "rolled back to the stock merge");
       }
     }
