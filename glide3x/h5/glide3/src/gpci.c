@@ -1935,6 +1935,7 @@ _GlideInitEnvironment(void)
   GDBG_INFO(80, "\tbumpSize:          0x%x\n", _GlideRoot.environment.bumpSize);
   
   hwcAafEnv(); /* [retro3dfx AAF] */
+  _grAadEnv(); /* [retro3dfx AAD] */
   _GlideRoot.current_sst = 0;                    /* make sure there's a valid GC */
   _GlideRoot.initialized = FXTRUE;               /* save this for the end */
   

@@ -7696,6 +7696,7 @@ FxU32 hwcAAReadRegion16(hwcBoardInfo *bInfo, FxU32 colBufNum,
 
 /* Gamma table */
 FxU32 gss_red[256], gss_green[256], gss_blue[256], gss_red_shifted[256];
+FxU32 hwcAadDac[4]; /* [retro3dfx AAD] */
 #if (GLIDE_PLATFORM & GLIDE_OS_UNIX)
 /* [dBorca] ZZZ
  * ugly hack to allow bare Linux compilation. Revise this ASAP!!!
@@ -9210,6 +9211,7 @@ hwcGammaTable(hwcBoardInfo *bInfo, FxU32 nEntries, FxU32 *r, FxU32 *g, FxU32 *b)
     }
   }
   hwcTrace("gamma: dac loop done (reg=dacBase val=entries never read back)", dacBase, dacFailed);
+  hwcAadDac[0] = 1; hwcAadDac[1] = v56kDacFix; hwcAadDac[2] = dacBase; hwcAadDac[3] = dacFailed; /* [retro3dfx AAD] */
 
   return FXTRUE;
   

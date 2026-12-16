@@ -2376,6 +2376,14 @@ void  _grAafOpen(GrGC *gc); /* [retro3dfx AAF] */
 void  _grAafClose(GrGC *gc); /* [retro3dfx AAF] */
 void  _grAafSwap(GrGC *gc); /* [retro3dfx AAF] */
 void  _grAafOrigin(GrGC *gc, FxU32 origin); /* [retro3dfx AAF] */
+/* RETRO_GLIDE_AA_DUMP: the per-chip AA sample dump (gaadump.c, minihwc/h5aadump.h) */ /* [retro3dfx AAD] */
+extern FxU32 _grAadOn; /* [retro3dfx AAD] */
+void  _grAadEnv(void); /* [retro3dfx AAD] */
+void  _grAadOpen(GrGC *gc); /* [retro3dfx AAD] */
+void  _grAadClose(GrGC *gc); /* [retro3dfx AAD] */
+void  _grAadSwap(GrGC *gc); /* [retro3dfx AAD] */
+FxBool _grAadLock(FxBool rv, GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode, GrOriginLocation_t origin, FxBool pixelPipeline, GrLfbInfo_t *info); /* [retro3dfx AAD] */
+FxBool _grAadUnlock(FxBool rv, GrLock_t type, GrBuffer_t buffer); /* [retro3dfx AAD] */
 
 void FX_CSTYLE
 _grDrawVertexList(FxU32 pktype, FxU32 type, FxI32 mode, FxI32 count, void *pointers);

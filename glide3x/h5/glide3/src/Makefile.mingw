@@ -275,6 +275,7 @@ GLIDE_OBJECTS += \
 	../../minihwc/minihwc.o \
 	../../minihwc/hwcaaf.o \
 	../../minihwc/win_mode.o
+GLIDE_OBJECTS += gaadump.o # [retro3dfx AAD]
 
 TEXUS_SOURCES = \
 	$(FX_GLIDE_SW)/texus2/lib/texuslib.c \

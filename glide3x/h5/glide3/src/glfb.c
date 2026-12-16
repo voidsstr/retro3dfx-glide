@@ -2035,6 +2035,7 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t _type, GrBuffer_t buffer,
   
   GDBG_INFO_MORE(82,"Conventional Lock (%d, %d)\n", _type, buffer);
   
+  if (_grAadOn) return _grAadLock(_grLfbLock(_type, buffer, writeMode, origin, pixelPipeline, info), _type, buffer, writeMode, origin, pixelPipeline, info); /* [retro3dfx AAD] */
   return _grLfbLock(_type, buffer, writeMode, origin, pixelPipeline, info);
 #undef FN_NAME
 }
@@ -2246,6 +2247,7 @@ GR_ENTRY(grLfbUnlock, FxBool, (GrLock_t _type, GrBuffer_t buffer))
         }
     }
   
+  if (_grAadOn) return _grAadUnlock(_grLfbUnlock(_type, buffer), _type, buffer); /* [retro3dfx AAD] */
   return _grLfbUnlock(_type, buffer);
 #undef FN_NAME
 }

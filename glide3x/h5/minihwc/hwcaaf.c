@@ -756,3 +756,72 @@ hwcAafRelayout(hwcBoardInfo *b, FxU32 lowerLeft, hwcAafOpenT *out)
   }
   return 1;
 }
+
+/* [retro3dfx AAD] begin - the per-chip AA sample dump (glide3/src/gaadump.c,
+ * RETRO_GLIDE_AA_DUMP) writes its lines into this same log. With no AAF
+ * switch set hwcAafOn is 0 and hwcAafEnv left the paths empty: the dump sets
+ * them here, at Glide's init, the same way. Nothing below runs unless the
+ * dump asked (gaadump.c calls it only while RETRO_GLIDE_AA_DUMP is set). */
+static int aafForDump;              /* the dump asked for the log */
+
+void
+hwcAafLogForDump(void)
+{
+  char logRaw[sizeof aafLogPath];
+  aafForDump = 1;
+  if (hwcAafOn)
+    return;                         /* hwcAafEnv set the paths already */
+  aafCopy(logRaw, sizeof logRaw, hwcGetenv("FX_GLIDE_AA_LOG"));
+  if (h5AafUnset(logRaw))
+    aafCopy(aafLogPath, sizeof aafLogPath, "C:\\glideaa.log");
+  else if (!h5AafOffWord(logRaw))
+    aafCopy(aafLogPath, sizeof aafLogPath, logRaw);
+  aafCopy(aafMapPath, sizeof aafMapPath, getenv("RETRO_GLIDE_MAPLOG"));
+  if (h5AafUnset(aafMapPath) || aafSamePath(aafMapPath, aafLogPath))
+    aafMapPath[0] = '\0';
+}
+
+/* at an open, never at process exit: the files */
+void
+hwcAafLogFilesForDump(void)
+{
+#ifdef __WIN32__
+  if (aafForDump)
+    aafLogFiles();
+#endif
+}
+
+/* one dump line (flush = pushed to the disk before the caller touches the
+ * hardware); the same 4000-line cap as the filters' lines */
+void
+hwcAafLogDump(int flush, const char *fmt, ...)
+{
+#ifdef __WIN32__
+  va_list ap;
+  if (!aafForDump || aafLogLines > AAF_LOG_MAX_LINES)
+    return;
+  if (++aafLogLines > AAF_LOG_MAX_LINES) {
+    static const char stop[] = "glideaa: 4000 lines this process - the log stops here\r\n";
+    aafPut(aafLogH, stop, (DWORD) (sizeof stop - 1), 0);
+    return;
+  }
+  va_start(ap, fmt);
+  aafEmit(flush, fmt, ap);
+  va_end(ap);
+#else
+  (void) flush;
+  (void) fmt;
+#endif
+}
+
+/* 1 while a resolve filter may be running on this board: active and not
+ * cleanly suspended, or a board whose state the filter could not put back */
+int
+hwcAafFilterRunning(hwcBoardInfo *b)
+{
+  aafBoard *s = aafBoardOf(b);
+  if (!s || !s->decided)
+    return 0;
+  return (s->st.active && (!s->st.suspended || s->st.restoreFailed)) || s->st.boardChanged;
+}
+/* [retro3dfx AAD] end */

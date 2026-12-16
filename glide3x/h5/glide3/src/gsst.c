@@ -3153,6 +3153,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
         grClipWindow(0, 0, gc->state.screen_width, gc->state.screen_height);
       }
     }
+    if (_grAadOn) _grAadOpen(gc); /* [retro3dfx AAD] */
 
     GR_END();
   }
@@ -3206,6 +3207,7 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
   if (!gc)
     return FXFALSE;
   if (hwcAafOn) _grAafClose(gc); /* [retro3dfx AAF] */
+  if (_grAadOn) _grAadClose(gc); /* [retro3dfx AAD] */
 
   /* NB: The gc that is being closed is the passed gc not the
    * currently selected gc. This must be setup before the

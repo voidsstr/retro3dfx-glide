@@ -55,4 +55,11 @@ FxU32 hwcAafRelayout(hwcBoardInfo *bInfo, FxU32 lowerLeft, hwcAafOpenT *out);
  * lock (it also runs at DLL_PROCESS_DETACH) */
 void  hwcAafLog(const char *fmt, ...);
 
+/* [retro3dfx AAD] begin - the per-chip AA sample dump's use of this log (gaadump.c) */
+void  hwcAafLogForDump(void);               /* at Glide's init: the log's paths */
+void  hwcAafLogFilesForDump(void);          /* at an open: the files */
+void  hwcAafLogDump(int flush, const char *fmt, ...);
+int   hwcAafFilterRunning(hwcBoardInfo *b); /* a resolve filter may be on this board */
+/* [retro3dfx AAD] end */
+
 #endif /* HWCAAF_H_INCLUDED */
