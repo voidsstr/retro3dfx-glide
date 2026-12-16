@@ -39,7 +39,7 @@
 ** ONE TABLE FOR THE WHOLE BUILD (retro3dfx-094g, 2026-12-16). The overlay
 ** (retro3dfx-osd) and the AA resolve filters (retro3dfx-quincunx) each carried
 ** a table of their own - this one, and hwcAafCaps in minihwc/hwcaaf.c - so
-** their merge put two "RETRO3DFX_CAPS 1" headers into one DLL. Every Glide
+** their merge put two RETRO3DFX_CAPS format lines into one DLL. Every Glide
 ** switch's markers now live in this one array, under one header. It is DEFINED
 ** in exactly one translation unit - gosd.c, which defines GCAPS_DEFINE before
 ** it includes this header - and DECLARED extern for every other reader

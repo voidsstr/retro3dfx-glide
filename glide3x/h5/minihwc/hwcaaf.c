@@ -99,7 +99,7 @@ AAF_SAME(aafChkAaDf,   H5AAF_AACTRL_DISABLE_FIRST,   SST_AA_CONTROL_AA_DISABLE_F
  * markers are a group of the build's ONE capability table, gcaps.h's
  * r3dfx_caps_blob (defined in gosd.c; extern here). This file carried a table
  * of its own, hwcAafCaps, until the 094g integration: merged with the
- * overlay's, that was a second "RETRO3DFX_CAPS 1" header in one DLL. The AA
+ * overlay's, that was a second RETRO3DFX_CAPS format line in one DLL. The AA
  * log prints the whole table once per process (aafLogCapsOnce). */
 #include "gcaps.h"
 
