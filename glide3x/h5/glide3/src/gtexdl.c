@@ -321,6 +321,7 @@
 
 #include "fxglide.h"
 #include "fxcmd.h"
+#include "h5partialrow.h"   /* [retro3dfx PARTIALROW-4BIT] */
 
 
 /*---------------------------------------------------------------------------
@@ -1983,6 +1984,11 @@ GR_EXT_ENTRY(grTexDownloadMipMapLevelPartialRowExt,
 
         if (max_s <= 0) max_s = 1;
         if (widthSel > 3) widthSel = 4;
+        /* [retro3dfx PARTIALROW-4BIT] a 4-bit (FXT1/DXT1) level never gets a
+         * column wider than its dword count: with max_s = 1 the MMX/3DNow!
+         * routines (asm build) copy two dwords a step and never reach zero.
+         * Other formats keep their column - h5partialrow.h. */
+        widthSel = (FxU32) h5PartialRowWidthSel(formatSel, widthSel, (unsigned long) max_s);
 
         gc->stats.texBytes += (max_s-min_s) * (max_t - t + 1) * 4;
 
