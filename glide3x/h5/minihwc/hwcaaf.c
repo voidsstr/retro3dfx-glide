@@ -161,36 +161,52 @@ aafShown(const char *raw)
   return h5AafUnset(raw) ? "(unset)" : raw;
 }
 
+/* One line, to C:\glideaa.log (FX_GLIDE_AA_LOG) and - as Glide's other opt-in
+ * lines go (minihwc.c hwcLogLine) - to RETRO_GLIDE_MAPLOG when that is set in
+ * the process environment, prefixed "aaf: " (the bench's all-ours titles set
+ * it and keep its tail with a failed cell). No buffer formatting: the DLL
+ * imports vfprintf, not _vsnprintf. */
 void
 hwcAafLog(const char *fmt, ...)
 {
   FILE *f;
   va_list ap;
+  const char *maplog;
 #ifdef __WIN32__
   SYSTEMTIME st;
 #endif
-  if (!hwcAafOn || !aafLogPath[0] || aafLogLines > AAF_LOG_MAX_LINES)
-    return;
-  f = fopen(aafLogPath, "a");
-  if (!f)
+  if (!hwcAafOn || aafLogLines > AAF_LOG_MAX_LINES)
     return;
   if (++aafLogLines > AAF_LOG_MAX_LINES) {
-    fprintf(f, "glideaa: %lu lines this process - the log stops here\n", AAF_LOG_MAX_LINES);
-    fclose(f);
+    if (aafLogPath[0] && (f = fopen(aafLogPath, "a")) != NULL) {
+      fprintf(f, "glideaa: %lu lines this process - the log stops here\n", AAF_LOG_MAX_LINES);
+      fclose(f);
+    }
     return;
   }
+  if (aafLogPath[0] && (f = fopen(aafLogPath, "a")) != NULL) {
 #ifdef __WIN32__
-  GetLocalTime(&st);
-  fprintf(f, "%04u-%02u-%02u %02u:%02u:%02u.%03u pid=%lu ", (unsigned) st.wYear,
-          (unsigned) st.wMonth, (unsigned) st.wDay, (unsigned) st.wHour, (unsigned) st.wMinute,
-          (unsigned) st.wSecond, (unsigned) st.wMilliseconds,
-          (unsigned long) GetCurrentProcessId());
+    GetLocalTime(&st);
+    fprintf(f, "%04u-%02u-%02u %02u:%02u:%02u.%03u pid=%lu ", (unsigned) st.wYear,
+            (unsigned) st.wMonth, (unsigned) st.wDay, (unsigned) st.wHour, (unsigned) st.wMinute,
+            (unsigned) st.wSecond, (unsigned) st.wMilliseconds,
+            (unsigned long) GetCurrentProcessId());
 #endif
-  va_start(ap, fmt);
-  vfprintf(f, fmt, ap);
-  va_end(ap);
-  fputc('\n', f);
-  fclose(f);
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+  }
+  maplog = getenv("RETRO_GLIDE_MAPLOG");
+  if (maplog && *maplog && strcmp(maplog, aafLogPath) != 0 && (f = fopen(maplog, "a")) != NULL) {
+    fwrite("aaf: ", 1, 5, f);
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+  }
 }
 
 void
@@ -421,6 +437,10 @@ hwcAafOpen(hwcBoardInfo *b, FxU32 chips, FxU32 pixelSample, FxU32 sliCount,
   io = aafIoOf(b);
   analog = b->h3analogSli ? 1 : 0;
   diagPresent = aafDiagAaFilter(&diag);
+  hwcTrace("aafilter: open (reg=filter<<8|rooks<<4|kill val=lod mode<<8|lod quarters&0xff)",
+           ((FxU32) aafFilter << 8) | ((FxU32) aafRooks << 4) |
+           (h5AafKilled(diagPresent, diag) ? 1u : 0u),
+           ((FxU32) aafLodMode << 8) | ((FxU32) aafLodNumber & 0xffu));
 
   hwcAafLog("open: FX_GLIDE_AA_FILTER=%s%s FX_GLIDE_AA_LOD_BIAS=%s%s FX_GLIDE_AA8_ROOKS=%s%s "
             "Diag\\AaFilter=%s%lu | board %lu: %lu chips (board %lu), %lu samples, SLI %lu, "
