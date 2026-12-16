@@ -703,8 +703,12 @@ _grOsdSwap(void)
   if (gosd_stats_frame(&osd.st, osdNow(), gc->stats.trisProcessed,
                        gc->stats.texDownloads, gc->stats.texBytes))
     osdRebuild();
+  /* the back buffer only: a single-buffered session has front = back = cur = 0
+   * (gsst.c), so `num_buffers < 2` decided nothing but the tbext states - and a
+   * swap right after leaving tbext with no draw since (curBuffer 0xffffffff,
+   * colBufferAddr still the texture's) was drawn: the panel into texture memory */
   why = gosd_frame(osd.visible,
-                   gc->curBuffer == gc->backBuffer || gc->state.num_buffers < 2,
+                   gc->curBuffer == gc->backBuffer,
                    gc->textureBuffer.on ? 1 : 0,
                    gc->cmdTransportInfo.lfbLockCount,
                    IS_NAPALM(gc->bInfo->pciInfo.deviceID) ? 1 : 0,
