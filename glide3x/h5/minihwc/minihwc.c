@@ -10417,6 +10417,17 @@ hwcSetCPUInfo(_p_info *cpuInfo)
 {
   CPUInfo = cpuInfo;
 } /* hwcSetCPUInfo */
+
+/* [retro3dfx CPU-PATH] gpci.c's one line naming the routines the CPU dispatch
+ * installed, to the opt-in RETRO_GLIDE_MAPLOG (process environment only; the
+ * v56k_bench all-ours lanes set it for every launch). The only record ON THE
+ * BOX of which triangle setup a game ran: release builds compile GDBG_INFO
+ * out. */
+void
+hwcLogCpuPath(const char *line)
+{
+  hwcLogLine("%s", line);
+} /* hwcLogCpuPath */
 #endif
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)

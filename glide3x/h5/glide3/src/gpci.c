@@ -1281,6 +1281,90 @@ displayBoardInfo(int i, GrHwConfiguration *hwc)
   }
 } /* displayBoardInfo */
 
+#if GL_X86
+/* [retro3dfx CPU-PATH] FX_GLIDE_NO_CPU_EXTENSIONS was set (environment or the
+ * Glide registry key - hwcGetenv reads both) */
+static FxBool retroNoCpuExt;
+#endif
+
+#if GL_X86 && (GLIDE_PLATFORM & GLIDE_OS_WIN32)
+/* [retro3dfx CPU-PATH] One line naming the routines the CPU dispatch in
+ * _GlideInitEnvironment installed, to the opt-in RETRO_GLIDE_MAPLOG
+ * (minihwc.c hwcLogCpuPath; v56k_bench's all-ours lanes set it for every
+ * launch). Release builds compile GDBG_INFO out, so without it nothing on the
+ * box says whether a game ran the 3DNow!, SSE or plain x86 triangle setup -
+ * and a FX_GLIDE_NO_CPU_EXTENSIONS value left under the Glide registry key
+ * silently turns every game to plain x86. The names are read back from the
+ * installed pointers, not re-derived from the feature bits. */
+static void
+retroLogCpuPath(void)
+{
+  /* row names, in the order _triSetupProcs/_vertexListProcs and
+   * _texDownloadProcs lay out their rows */
+  static const char *const archRow[] = {
+    "x86 asm",
+#if GL_AMD3D
+    "3DNow!",
+#endif
+#if GL_SSE
+    "SSE",
+#endif
+    "null"
+  };
+  static const char *const texRow[] = {
+    "C",
+#if GL_AMD3D
+    "3DNow!+MMX",
+#endif
+#if GL_MMX
+    "MMX",
+#endif
+#if GL_SSE2
+    "SSE2",
+#endif
+    "null"
+  };
+  const int nTri = (int) (sizeof(_triSetupProcs) / sizeof(_triSetupProcs[0]));
+  const int nVl  = (int) (sizeof(_vertexListProcs) / sizeof(_vertexListProcs[0]));
+  const int nTex = (int) (sizeof(_texDownloadProcs) / sizeof(_texDownloadProcs[0]));
+  const int tri = (int) (_GlideRoot.deviceArchProcs.curTriProcs - _triSetupProcs);
+  const int tex = (int) (_GlideRoot.deviceArchProcs.curTexProcs - _texDownloadProcs);
+  const char *dt = "other";
+  int vl = -1, i;
+  char line[512];
+
+  for (i = 0; i < nVl; i++)
+    if (_GlideRoot.deviceArchProcs.curVertexListProcs == _vertexListProcs[i])
+      vl = i;
+  if (_GlideRoot.deviceArchProcs.curDrawTrisProc == _grDrawTriangles_Default)
+    dt = "C";
+#if GL_AMD3D
+  else if (_GlideRoot.deviceArchProcs.curDrawTrisProc == _grDrawTriangles_3DNow)
+    dt = "3DNow!";
+#endif
+#if GL_SSE
+  else if (_GlideRoot.deviceArchProcs.curDrawTrisProc == _grDrawTriangles_SSE)
+    dt = "SSE";
+#endif
+  sprintf(line, "cpu: pid=%lu %.12s family %d model %d stepping %d features=0x%x "
+          "os_support=0x%x%s -> triangles %s, triangle arrays %s, strips/fans %s, "
+          "texture downloads %s, LFB copies %s\n",
+          (unsigned long) GetCurrentProcessId(), _GlideRoot.CPUType.v_name,
+          _GlideRoot.CPUType.family, _GlideRoot.CPUType.model,
+          _GlideRoot.CPUType.stepping, (unsigned) _GlideRoot.CPUType.feature,
+          (unsigned) _GlideRoot.CPUType.os_support,
+          retroNoCpuExt ? " FX_GLIDE_NO_CPU_EXTENSIONS (no MMX/3DNow!/SSE routine)" : "",
+          (tri >= 0 && tri < nTri && tri < (int) (sizeof(archRow) / sizeof(archRow[0])))
+            ? archRow[tri] : "?",
+          dt,
+          (vl >= 0 && vl < (int) (sizeof(archRow) / sizeof(archRow[0]))) ? archRow[vl] : "?",
+          (tex >= 0 && tex < nTex && tex < (int) (sizeof(texRow) / sizeof(texRow[0])))
+            ? texRow[tex] : "?",
+          (_GlideRoot.CPUType.os_support & _CPU_FEATURE_MMX) ? "MMX" : "x87");
+  hwcLogCpuPath(line);
+} /* retroLogCpuPath */
+#endif
+
 void
 _GlideInitEnvironment(void)
 {
@@ -1341,6 +1425,7 @@ _GlideInitEnvironment(void)
   {
     _GlideRoot.CPUType.feature = _GlideRoot.CPUType.os_support = 0;
     GDBG_INFO(0,"CPU Extensions disabled\n");
+    retroNoCpuExt = FXTRUE;     /* [retro3dfx CPU-PATH] */
   }
 
 #if !DRI_BUILD
@@ -1945,6 +2030,9 @@ _GlideInitEnvironment(void)
     displayBoardInfo(i, &_GlideRoot.hwConfig);
   }
 
+#if GL_X86 && (GLIDE_PLATFORM & GLIDE_OS_WIN32)
+  retroLogCpuPath();            /* [retro3dfx CPU-PATH] */
+#endif
 } /* _GlideInitEnvironment */
 
 
