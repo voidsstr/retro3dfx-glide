@@ -46,7 +46,13 @@ void  hwcAafRestoreSkipped(hwcBoardInfo *bInfo, const char *why);
  * back when it is enabled again - at a frame boundary, never per call */
 void  hwcAafSwap(hwcBoardInfo *bInfo, FxU32 wantOn);
 
-/* one line to the AA log (FX_GLIDE_AA_LOG, default C:\glideaa.log) */
+/* grSstOrigin after the open: this board's table row again, for the new
+ * origin (the y offsets flip). Returns 0 when the open installed no table. */
+FxU32 hwcAafRelayout(hwcBoardInfo *bInfo, FxU32 lowerLeft, hwcAafOpenT *out);
+
+/* one line to the AA log (FX_GLIDE_AA_LOG, default C:\glideaa.log) and to
+ * RETRO_GLIDE_MAPLOG - WriteFile on handles opened at an open, no C runtime
+ * lock (it also runs at DLL_PROCESS_DETACH) */
 void  hwcAafLog(const char *fmt, ...);
 
 #endif /* HWCAAF_H_INCLUDED */

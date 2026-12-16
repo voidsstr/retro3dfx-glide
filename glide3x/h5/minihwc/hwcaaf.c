@@ -139,10 +139,12 @@ FxU32 hwcAafOn;
 static char aafRawFilter[AAF_RAW], aafRawLod[AAF_RAW], aafRawRooks[AAF_RAW];
 static int  aafFilter, aafFilterKnown, aafLodMode, aafLodKnown, aafRooks, aafRooksKnown;
 static long aafLodNumber;
-static char aafLogPath[260];
+static char aafLogPath[260];       /* FX_GLIDE_AA_LOG, "" = no file */
+static char aafMapPath[260];       /* RETRO_GLIDE_MAPLOG as the process started, "" = none */
 static unsigned long aafLogLines;
 static int  aafCapsLogged;
 #define AAF_LOG_MAX_LINES 4000UL   /* per process: a game that reopens forever cannot fill the disk */
+AAF_SAME(aafChkMax, AAF_LOG_MAX_LINES, 4000UL);   /* the "stop" line below says 4000 */
 
 /* a copy of a hwcGetenv answer (it lives in one static buffer); "" = unset */
 static void
@@ -161,52 +163,186 @@ aafShown(const char *raw)
   return h5AafUnset(raw) ? "(unset)" : raw;
 }
 
-/* One line, to C:\glideaa.log (FX_GLIDE_AA_LOG) and - as Glide's other opt-in
- * lines go (minihwc.c hwcLogLine) - to RETRO_GLIDE_MAPLOG when that is set in
- * the process environment, prefixed "aaf: " (the bench's all-ours titles set
- * it and keep its tail with a failed cell). No buffer formatting: the DLL
- * imports vfprintf, not _vsnprintf. */
-void
-hwcAafLog(const char *fmt, ...)
+/* two Windows paths that name one file (case does not count) */
+static int
+aafSamePath(const char *a, const char *b)
 {
-  FILE *f;
-  va_list ap;
-  const char *maplog;
-#ifdef __WIN32__
-  SYSTEMTIME st;
-#endif
-  if (!hwcAafOn || aafLogLines > AAF_LOG_MAX_LINES)
-    return;
-  if (++aafLogLines > AAF_LOG_MAX_LINES) {
-    if (aafLogPath[0] && (f = fopen(aafLogPath, "a")) != NULL) {
-      fprintf(f, "glideaa: %lu lines this process - the log stops here\n", AAF_LOG_MAX_LINES);
-      fclose(f);
-    }
-    return;
+  for (; *a && *b; a++, b++) {
+    char x = *a, y = *b;
+    if (x >= 'A' && x <= 'Z') x = (char) (x - 'A' + 'a');
+    if (y >= 'A' && y <= 'Z') y = (char) (y - 'A' + 'a');
+    if (x == '/') x = '\\';
+    if (y == '/') y = '\\';
+    if (x != y)
+      return 0;
   }
-  if (aafLogPath[0] && (f = fopen(aafLogPath, "a")) != NULL) {
+  return *a == *b;
+}
+
+/* ---- the log: C:\glideaa.log (FX_GLIDE_AA_LOG) and RETRO_GLIDE_MAPLOG ----------
+ * hwcRestoreVideo - and with it the close's lines - also runs at
+ * DLL_PROCESS_DETACH (grGlideShutdown), under the loader lock and after
+ * ExitProcess has killed every other thread wherever it stood. A C runtime
+ * fopen there waits forever on a stream-table lock a killed thread held, and
+ * the game hangs at exit with SLI/AA still programmed. So the log takes no C
+ * runtime lock after the open: both files are opened by hwcAafOpen (never at
+ * process exit - nothing is created then) and written with WriteFile on those
+ * handles; RETRO_GLIDE_MAPLOG is read once, at init; a line is formatted with
+ * msvcrt's _vsnprintf into a stack buffer (no lock, no heap). WriteFile,
+ * SetFilePointer and _vsnprintf are resolved through GetProcAddress, so the
+ * DLL imports nothing it did not import before (CreateFileA, FlushFileBuffers,
+ * GetLastError, OutputDebugStringA were imported already).
+ *
+ * A register-write step (aafTraceStep: before and after each chip's writes,
+ * at the open, the close and the first H5AAF_TOGGLES_LOGGED toggles) is also
+ * a line here, pushed to the disk with FlushFileBuffers before the writes it
+ * names: after a hard freeze the log's last line names the chip that was
+ * being written, with or without FX_GLIDE_TRACE. */
 #ifdef __WIN32__
-    GetLocalTime(&st);
-    fprintf(f, "%04u-%02u-%02u %02u:%02u:%02u.%03u pid=%lu ", (unsigned) st.wYear,
+typedef int   (__cdecl *aafVsnProc)(char *, size_t, const char *, va_list);
+typedef BOOL  (WINAPI *aafWriteProc)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED);
+typedef DWORD (WINAPI *aafSeekProc)(HANDLE, LONG, PLONG, DWORD);
+static int          aafApiDone;
+static aafVsnProc   aafVsn;
+static aafWriteProc aafWrite;
+static aafSeekProc  aafSeek;
+static HANDLE       aafLogH = INVALID_HANDLE_VALUE, aafMapH = INVALID_HANDLE_VALUE;
+static int          aafLogSaid;            /* a file that could not be opened was reported */
+
+/* the entry points Glide does not import, resolved once (at an open) */
+static void
+aafApi(void)
+{
+  HMODULE m;
+  if (aafApiDone)
+    return;
+  aafApiDone = 1;
+  if ((m = GetModuleHandleA("kernel32.dll")) != NULL) {
+    aafWrite = (aafWriteProc) GetProcAddress(m, "WriteFile");
+    aafSeek = (aafSeekProc) GetProcAddress(m, "SetFilePointer");
+  }
+  if ((m = GetModuleHandleA("msvcrt.dll")) != NULL)
+    aafVsn = (aafVsnProc) GetProcAddress(m, "_vsnprintf");
+  if (!aafWrite || !aafSeek || !aafVsn)
+    OutputDebugStringA("glide3x h5 AAF: WriteFile/SetFilePointer/_vsnprintf not found - "
+                       "NO C:\\glideaa.log and no RETRO_GLIDE_MAPLOG lines this process\n");
+}
+
+static HANDLE
+aafOpenAppend(const char *path)
+{
+  return CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                     FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
+/* n bytes at the end of h; flush = pushed to the disk before returning */
+static void
+aafPut(HANDLE h, const char *p, DWORD n, int flush)
+{
+  DWORD done = 0;
+  if (h == INVALID_HANDLE_VALUE || !aafWrite || !aafSeek)
+    return;
+  if (aafSeek(h, 0, NULL, FILE_END) == INVALID_SET_FILE_POINTER && GetLastError() != NO_ERROR)
+    return;
+  if (aafWrite(h, p, n, &done, NULL) && flush)
+    FlushFileBuffers(h);
+}
+
+/* the files, opened at an open (hwcAafOpen) - a failure is said once, on the
+ * debugger output and in the other file */
+static void
+aafLogFiles(void)
+{
+  char msg[400];
+  DWORD err = 0;
+  aafApi();
+  if (aafMapH == INVALID_HANDLE_VALUE && aafMapPath[0])
+    aafMapH = aafOpenAppend(aafMapPath);
+  if (aafLogH == INVALID_HANDLE_VALUE && aafLogPath[0]) {
+    aafLogH = aafOpenAppend(aafLogPath);
+    if (aafLogH == INVALID_HANDLE_VALUE)
+      err = GetLastError();
+  }
+  if (err && !aafLogSaid) {
+    aafLogSaid = 1;
+    _snprintf(msg, sizeof msg, "aaf: glide3x h5 AAF: cannot open %s (error %lu) - the AA filter "
+              "lines go to RETRO_GLIDE_MAPLOG only%s\r\n", aafLogPath, (unsigned long) err,
+              aafMapH == INVALID_HANDLE_VALUE ? ", and it is not set: NO LOG" : "");
+    msg[sizeof msg - 1] = '\0';
+    OutputDebugStringA(msg + 5);
+    aafPut(aafMapH, msg, (DWORD) strlen(msg), 0);
+  }
+}
+
+/* one line: "<time> pid=<n> <text>" to the AA log, "aaf: <text>" to the maplog */
+static void
+aafEmit(int flush, const char *fmt, va_list ap)
+{
+  char line[1024];
+  SYSTEMTIME st;
+  size_t pre, n;
+  if (!aafVsn)
+    return;
+  GetLocalTime(&st);
+  _snprintf(line, sizeof line, "%04u-%02u-%02u %02u:%02u:%02u.%03u pid=%lu ", (unsigned) st.wYear,
             (unsigned) st.wMonth, (unsigned) st.wDay, (unsigned) st.wHour, (unsigned) st.wMinute,
             (unsigned) st.wSecond, (unsigned) st.wMilliseconds,
             (unsigned long) GetCurrentProcessId());
+  line[sizeof line - 1] = '\0';
+  pre = strlen(line);
+  aafVsn(line + pre, sizeof line - pre - 3, fmt, ap);     /* -1 and no NUL when cut short */
+  line[sizeof line - 3] = '\0';
+  n = strlen(line);
+  line[n++] = '\r';
+  line[n++] = '\n';
+  aafPut(aafLogH, line, (DWORD) n, flush);
+  if (aafMapH != INVALID_HANDLE_VALUE) {
+    aafPut(aafMapH, "aaf: ", 5, 0);
+    aafPut(aafMapH, line + pre, (DWORD) (n - pre), flush && aafLogH == INVALID_HANDLE_VALUE);
+  }
+}
+#endif /* __WIN32__ */
+
+/* One line, to C:\glideaa.log (FX_GLIDE_AA_LOG) and - as Glide's other opt-in
+ * lines go (minihwc.c hwcLogLine) - to RETRO_GLIDE_MAPLOG when that was set
+ * in the process environment, prefixed "aaf: " (the bench's all-ours titles
+ * set it and keep its tail with a failed cell). */
+static void
+aafLogV(int flush, const char *fmt, va_list ap)
+{
+  if (!hwcAafOn || aafLogLines > AAF_LOG_MAX_LINES)
+    return;
+#ifdef __WIN32__
+  if (++aafLogLines > AAF_LOG_MAX_LINES) {
+    static const char stop[] = "glideaa: 4000 lines this process - the log stops here\r\n";
+    aafPut(aafLogH, stop, (DWORD) (sizeof stop - 1), 0);
+    return;
+  }
+  aafEmit(flush, fmt, ap);
+#else
+  (void) flush;
+  (void) fmt;
+  (void) ap;
 #endif
-    va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
-    va_end(ap);
-    fputc('\n', f);
-    fclose(f);
-  }
-  maplog = getenv("RETRO_GLIDE_MAPLOG");
-  if (maplog && *maplog && strcmp(maplog, aafLogPath) != 0 && (f = fopen(maplog, "a")) != NULL) {
-    fwrite("aaf: ", 1, 5, f);
-    va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
-    va_end(ap);
-    fputc('\n', f);
-    fclose(f);
-  }
+}
+
+void
+hwcAafLog(const char *fmt, ...)
+{
+  va_list ap;
+  va_start(ap, fmt);
+  aafLogV(0, fmt, ap);
+  va_end(ap);
+}
+
+/* a line pushed to the disk before the caller touches the hardware */
+static void
+aafLogFlushed(const char *fmt, ...)
+{
+  va_list ap;
+  va_start(ap, fmt);
+  aafLogV(1, fmt, ap);
+  va_end(ap);
 }
 
 void
@@ -224,6 +360,7 @@ hwcAafEnv(void)
   hwcAafOn = (!h5AafUnset(aafRawFilter) || !h5AafUnset(aafRawLod) || !h5AafUnset(aafRawRooks))
              ? 1 : 0;
   aafLogPath[0] = '\0';
+  aafMapPath[0] = '\0';
   if (!hwcAafOn)
     return;
   /* FX_GLIDE_AA_LOG: unset = C:\glideaa.log (written only because one of the
@@ -233,6 +370,11 @@ hwcAafEnv(void)
     aafCopy(aafLogPath, sizeof aafLogPath, "C:\\glideaa.log");
   else if (!h5AafOffWord(logRaw))
     aafCopy(aafLogPath, sizeof aafLogPath, logRaw);
+  /* RETRO_GLIDE_MAPLOG: the process environment only, as minihwc.c reads it -
+   * read HERE, once: never a getenv (a C runtime lock) at process exit */
+  aafCopy(aafMapPath, sizeof aafMapPath, getenv("RETRO_GLIDE_MAPLOG"));
+  if (h5AafUnset(aafMapPath) || aafSamePath(aafMapPath, aafLogPath))
+    aafMapPath[0] = '\0';          /* never the same file twice */
 }
 
 /* HKLM\SYSTEM\CurrentControlSet\Services\vcrmp\Diag\AaFilter (REG_DWORD):
@@ -328,12 +470,15 @@ aafLogLine(void *ctx, const char *line)
   hwcAafLog("%s", line);
 }
 
-/* [retro3dfx AA-TRACE]: flushed before each chip's writes, so a freeze in
- * them is attributable */
+/* Before and after each chip's register writes (h5aafilter.h passes this only
+ * for the open, the close and the first H5AAF_TOGGLES_LOGGED toggles): a line
+ * in the AA log pushed to the disk, and the [retro3dfx AA-TRACE] step when
+ * FX_GLIDE_TRACE is on - so a freeze in the writes is attributable either way */
 static void
 aafTraceStep(void *ctx, const char *step, unsigned long chip, unsigned long val)
 {
   (void) ctx;
+  aafLogFlushed("step: %s chip=%lu val=%08lx", step, chip, val);
   hwcTrace(step, (FxU32) chip, (FxU32) val);
 }
 
@@ -423,6 +568,9 @@ hwcAafOpen(hwcBoardInfo *b, FxU32 chips, FxU32 pixelSample, FxU32 sliCount,
   memset(out, 0, sizeof(*out));
   if (!hwcAafOn || !s)
     return 0;
+#ifdef __WIN32__
+  aafLogFiles();                /* here, never at process exit */
+#endif
   aafLogCapsOnce();
   if (s->decided)
     /* an open of this board that never closed: the SLI/AA enable of THIS open
@@ -503,7 +651,11 @@ hwcAafOpen(hwcBoardInfo *b, FxU32 chips, FxU32 pixelSample, FxU32 sliCount,
           st->active = 1;
           s->jitter = 1;
           hwcAafLog("open: ACTIVE %s (%lu register writes)", st->lay.name, st->writes);
-        }
+        } else
+          hwcAafLog("open: %s NOT active - %s", st->lay.name,
+                    st->boardChanged ? "BOARD STATE CHANGED (see above): set Diag\\AaFilter=0 and "
+                                       "reboot before another AA round"
+                                     : "rolled back to the stock merge");
       }
     }
   }
@@ -578,4 +730,29 @@ hwcAafSwap(hwcBoardInfo *b, FxU32 wantOn)
     return;
   io = aafIoOf(b);
   h5AafSwap(&io, &s->st, wantOn ? 1 : 0);
+}
+
+/* grSstOrigin after the open: the table's y offsets were negated for the
+ * open's origin (v_y = +s_y lower-left, -s_y upper-left); the same samples
+ * for the new origin. Returns 1 (and out's row) when this board's open put a
+ * table in the jitter row; the scaler is not touched - the filtered chip's
+ * sample stays on the pixel's corner either way. */
+FxU32
+hwcAafRelayout(hwcBoardInfo *b, FxU32 lowerLeft, hwcAafOpenT *out)
+{
+  aafBoard *s = aafBoardOf(b);
+  unsigned long i;
+  memset(out, 0, sizeof(*out));
+  if (!s || !s->decided || !s->jitter)
+    return 0;
+  h5AafFillRow(&s->st.lay, lowerLeft ? 1 : 0);
+  out->jitter = 1;
+  out->filterActive = (s->st.active && !s->st.suspended) ? 1 : 0;
+  out->chips = s->st.lay.chips;
+  out->samples = s->st.lay.samples;
+  for (i = 0; i < 8; i++) {
+    out->rowX[i] = s->st.lay.rowX[i];
+    out->rowY[i] = s->st.lay.rowY[i];
+  }
+  return 1;
 }

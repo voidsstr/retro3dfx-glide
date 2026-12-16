@@ -2375,6 +2375,7 @@ void  hwcAafEnv(void); /* [retro3dfx AAF] */
 void  _grAafOpen(GrGC *gc); /* [retro3dfx AAF] */
 void  _grAafClose(GrGC *gc); /* [retro3dfx AAF] */
 void  _grAafSwap(GrGC *gc); /* [retro3dfx AAF] */
+void  _grAafOrigin(GrGC *gc, FxU32 origin); /* [retro3dfx AAF] */
 
 void FX_CSTYLE
 _grDrawVertexList(FxU32 pktype, FxU32 type, FxI32 mode, FxI32 count, void *pointers);

@@ -1250,6 +1250,7 @@ GR_DIENTRY(grSstOrigin, void , (GrOriginLocation_t origin) )
   INVALIDATE(fbzMode);
 
   STOREARG(grSstOrigin, origin);
+  if (hwcAafOn) _grAafOrigin(gc, origin); /* [retro3dfx AAF] */
 
 #undef FN_NAME
 } /* grSstOrigin */
