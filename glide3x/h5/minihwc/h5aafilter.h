@@ -779,6 +779,7 @@ typedef struct { unsigned long r[H5AAF_R_COUNT]; } h5AafChipRegs;
 typedef struct {
   int           active;         /* the filtered chips carry the scaler words, read back */
   int           suspended;      /* GR_AA_MULTI_SAMPLE disabled: taken off at a swap */
+  int           restoreFailed;  /* a suspend's restore did not read back: the close tries again */
   h5AafLayoutT  lay;
   unsigned long filterMode;     /* H5AAF_FILTER_* (FX_GLIDE_AA_FILTER_MODE) */
   unsigned long pulse;          /* FX_GLIDE_AA_FILTER_PULSE */
@@ -1053,6 +1054,7 @@ h5AafSwap(const h5AafIo *io, h5AafState *st, int wantOn)
       h5AafLogf(io, line, sizeof line);
     }
     st->suspended = 0;
+    st->restoreFailed = 0;
     if (!h5AafWriteAll(io, st, 0, "resume", verbose)) {
       st->active = 0;
       H5AAF_SNPRINTF(line, sizeof line, "resume: FAILED - the filter stays off for the rest of "
@@ -1067,14 +1069,16 @@ h5AafSwap(const h5AafIo *io, h5AafState *st, int wantOn)
                      "(toggle %lu)", st->toggles);
       h5AafLogf(io, line, sizeof line);
     }
-    h5AafRestoreAll(io, st, "suspend", verbose);
+    if (!h5AafRestoreAll(io, st, "suspend", verbose))
+      st->restoreFailed = 1;    /* logged by the restore; the close tries again */
     st->suspended = 1;
   }
 }
 
 /* the close: read every filtered chip BEFORE the restore (the proof the filter
  * ran the whole session), then restore. Nothing when it never became active,
- * or when a suspend already put it back. */
+ * or when a suspend already put it back - unless that suspend's restore did
+ * not read back, which the close tries again. */
 static __inline void
 h5AafClose(const h5AafIo *io, h5AafState *st, const char *why)
 {
@@ -1084,7 +1088,7 @@ h5AafClose(const h5AafIo *io, h5AafState *st, const char *why)
 
   if (!st->active)
     return;
-  if (st->suspended) {
+  if (st->suspended && !st->restoreFailed) {
     H5AAF_SNPRINTF(line, sizeof line, "%s: the filter was off (GR_AA_MULTI_SAMPLE disabled) - "
                    "nothing to restore", why);
     h5AafLogf(io, line, sizeof line);
@@ -1107,6 +1111,7 @@ h5AafClose(const h5AafIo *io, h5AafState *st, const char *why)
   h5AafLogf(io, line, sizeof line);
   st->active = 0;
   st->suspended = 0;
+  st->restoreFailed = 0;
 }
 
 #endif /* H5AAFILTER_H_INCLUDED */
