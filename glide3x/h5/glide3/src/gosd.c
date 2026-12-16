@@ -649,6 +649,10 @@ osdDraw(GrGC *gc, SstRegs *hw)
   osdFans(gc, osdRects, 1, h, lowerLeft);
   osdColor(gc, hw, GOSD_TEXT_ARGB, GOSD_TEXT_ARGB);
   osdFans(gc, osdRects + 1, osd.nrects - 1, h, lowerLeft);
+  /* Glide's own triangles stay out of grGet(GR_STATS_TRIANGLES_OUT), which is
+   * fbiTrianglesOut - othertrisDrawn: two per rectangle, as gaa.c and gdraw.c
+   * book theirs (Glide bookkeeping, not the game's state) */
+  gc->stats.othertrisDrawn += 2 * (FxU32) osd.nrects;
 
   /* restore, from the shadows */
   osdColor(gc, hw, col0, col1);
