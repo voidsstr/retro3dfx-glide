@@ -5,6 +5,7 @@
 #   make -C glide3x/h5/glide3/splash [CROSS=i686-w64-mingw32-]
 #
 # No C runtime (-nostdlib, our own DllMainCRTStartup): imports kernel32 only.
+# Reproducible: no PE timestamp, so the same source gives the same md5.
 # Exports carry 3dfx's decorated names (_fxSplashInit@24 ...), which is what
 # gsst.c asks GetProcAddress for, plus the plain names.
 # Pentium III floor (.124-class CPUs have SSE1 and no SSE2): x87 maths and no
@@ -16,7 +17,8 @@ CFLAGS  = -m32 -O2 -march=pentium3 -mtune=pentium4 -mfpmath=387 -mno-sse -mno-mm
           -Wno-unused-function -fno-strict-aliasing -ffreestanding \
           -fno-stack-protector -fno-asynchronous-unwind-tables
 LDFLAGS = -shared -m32 -s -nostdlib -Wl,--no-undefined -Wl,--enable-stdcall-fixup \
-          -Wl,-e,_DllMainCRTStartup@12 -Wl,--disable-auto-image-base -Wl,--image-base,0x6c800000
+          -Wl,-e,_DllMainCRTStartup@12 -Wl,--disable-auto-image-base -Wl,--image-base,0x6c800000 \
+          -Wl,--no-insert-timestamp
 
 all: 3dfxspl3.dll
 
