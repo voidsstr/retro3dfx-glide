@@ -1013,13 +1013,29 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
   while (_grBufferNumPending() > _GlideRoot.environment.swapPendingCount)
     ;
 #else
-  {  /* [retro3dfx voodoo2] G3: bounded - each pass is one status read */
+  {  /* [retro3dfx voodoo2] G3: bounded, counting only the polls that find
+      * the chip's command-FIFO read pointer where it was: a chip still
+      * reading its FIFO is drawing the queued frames, not hung. (The
+      * pending count cannot show progress here - it is 3 bits and the loop
+      * runs only at 7.) A reader that moves also ends a declared wedge, as
+      * in _FifoMakeRoom, or the short wedged limit would run out inside an
+      * ordinary vsync wait. */
     FxU32 v2spins = 0, v2limit = sst1InitSpinLimit();
-    while (grBufferNumPending() > 6)
-      if (++v2spins > v2limit) {
-        sst1InitNoteWedged("grBufferSwap pending", (FxU32)grBufferNumPending(), v2spins);
+    FxU32 v2rp = (FxU32)HW_FIFO_PTR(FXTRUE), v2now;
+    while (grBufferNumPending() > 6) {
+      v2now = (FxU32)HW_FIFO_PTR(FXTRUE);
+      if (v2now != v2rp) {
+        v2rp = v2now;
+        v2spins = 0;
+        if (v2limit != V2_SPIN_LIMIT) {
+          sst1InitClearWedged();
+          v2limit = sst1InitSpinLimit();
+        }
+      } else if (++v2spins > v2limit) {
+        sst1InitNoteWedged("grBufferSwap pending", v2rp, v2spins);
         break;
       }
+    }
   }
 #endif
 
@@ -2792,6 +2808,15 @@ GR_DDFUNC(_grRebuildDataList, void, (void))
       packedRGB = FXTRUE;
       gc->tsuDataList[curTriSize] = gc->state.vData.pargbInfo.offset;
       gc->state.vData.vSize += 4;
+      /* [retro3dfx voodoo2] Alpha iterated, colour not, packed ARGB: the
+       * packet carries ONE packed word per vertex either way. Set the RGB
+       * bit too, so that every reader sizes the packet the same: the chip
+       * takes the packed word under RGB or A, but 86Box's Voodoo 2 reads
+       * it only under RGB (vid_voodoo_fifo.c, packet 3), drops one word
+       * per vertex and stops on the leftover ("Bad CMDFIFO packet
+       * 437fffff" - Quake II through 3dfxvgl, 2026-12-19). The colour
+       * path does not read iterated RGB here, so no pixel changes. */
+      gc->cmdTransportInfo.paramMask |= SST_SETUP_RGB;
     }
 #endif /* GLIDE_HW_TRI_SETUP */
 

@@ -53,7 +53,8 @@ static void __attribute__((unused)) V2TRACE(const char *fmt, ...)
  * close path - whose reset hands the monitor back to the VGA card - instead of
  * spinning forever on a single-threaded Windows 98 box. Once one wait has given
  * up (the chip is presumed hung) the rest give up after V2_SPIN_WEDGED reads,
- * until the next init or shutdown clears the state (init/util.c). */
+ * until the next init or shutdown clears the state (init/util.c), or the FIFO
+ * or swap wait sees the chip's read pointer move again (fifo.c, gglide.c). */
 #define V2_SPIN_LIMIT  0x00400000UL
 #define V2_SPIN_WEDGED 0x00001000UL
 #endif /* V2TRACE_H */

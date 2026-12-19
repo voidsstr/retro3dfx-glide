@@ -83,6 +83,7 @@
 #include <fxdll.h>
 #include <glide.h>
 #include "fxglide.h"
+#include "v2trace.h"  /* [retro3dfx voodoo2] V2_SPIN_LIMIT */
 
 
 #if GDBG_INFO_ON
@@ -630,12 +631,26 @@ again:
       /* Have we wrapped yet? */
       if (lastHwRead > curReadPtr) roomToReadPtr += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
       lastHwRead = curReadPtr;
-      if ((roomToReadPtr < blockSize) && (++v2spins > v2limit)) {
-        /* The read pointer has not moved for seconds: the chip is hung.
-         * Pretend there is room so the game can reach grSstWinClose, whose
-         * shutdown resets the chip and gives the monitor back to the VGA. */
-        sst1InitNoteWedged("_FifoMakeRoom", (FxU32)curReadPtr, v2spins);
-        roomToReadPtr = blockSize;
+      if (roomToReadPtr < blockSize) {
+        /* [retro3dfx voodoo2] Count only the reads that find the chip has
+         * not moved. A FIFO that is still draining - slowly, behind a big
+         * texture upload or a fill-bound triangle - is not hung, and the
+         * first version counted every pass, so a long enough drain would
+         * have been declared a hang and its unread packets written over.
+         * A reader that moves also ends a wedge some other wait declared. */
+        if (curReadDist != 0) {
+          v2spins = 0;
+          if (v2limit != V2_SPIN_LIMIT) {
+            sst1InitClearWedged();
+            v2limit = sst1InitSpinLimit();
+          }
+        } else if (++v2spins > v2limit) {
+          /* The read pointer has not moved for seconds: the chip is hung.
+           * Pretend there is room so the game can reach grSstWinClose, whose
+           * shutdown resets the chip and gives the monitor back to the VGA. */
+          sst1InitNoteWedged("_FifoMakeRoom", (FxU32)curReadPtr, v2spins);
+          roomToReadPtr = blockSize;
+        }
       }
     }
 

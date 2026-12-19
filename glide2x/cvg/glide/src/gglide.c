@@ -809,13 +809,29 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
    * counter is only 3 bits so we don't want it to overflow also the
    * latency gets too long.
    */
-  {  /* [retro3dfx voodoo2] G3: bounded - each pass is one status read */
+  {  /* [retro3dfx voodoo2] G3: bounded, counting only the polls that find
+      * the chip's command-FIFO read pointer where it was: a chip still
+      * reading its FIFO is drawing the queued frames, not hung. (The
+      * pending count cannot show progress here - it is 3 bits and the loop
+      * runs only at 7.) A reader that moves also ends a declared wedge, as
+      * in _FifoMakeRoom, or the short wedged limit would run out inside an
+      * ordinary vsync wait. */
     FxU32 v2spins = 0, v2limit = sst1InitSpinLimit();
-    while (grBufferNumPending() > 6)
-      if (++v2spins > v2limit) {
-        sst1InitNoteWedged("grBufferSwap pending", (FxU32)grBufferNumPending(), v2spins);
+    FxU32 v2rp = (FxU32)HW_FIFO_PTR(FXTRUE), v2now;
+    while (grBufferNumPending() > 6) {
+      v2now = (FxU32)HW_FIFO_PTR(FXTRUE);
+      if (v2now != v2rp) {
+        v2rp = v2now;
+        v2spins = 0;
+        if (v2limit != V2_SPIN_LIMIT) {
+          sst1InitClearWedged();
+          v2limit = sst1InitSpinLimit();
+        }
+      } else if (++v2spins > v2limit) {
+        sst1InitNoteWedged("grBufferSwap pending", v2rp, v2spins);
         break;
       }
+    }
   }
   
   /* if the interval is non-zero turn on VSYNC waiting */
