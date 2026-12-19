@@ -1304,19 +1304,31 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitMonitorDetect(FxU32 *sstbase)
 
    // Wait for for monitor to sync...
    sst1InitIdle(sstbase);
+   {  /* [retro3dfx voodoo2] G3: bounded - with the video off there is no retrace */
+   FxU32 spins = 0, limit = sst1InitSpinLimit();
    for(k=0; k<(sst1CurrentBoard->fbiVideoRefresh>>2); k++) {
       // Wait for inactive vsync...
       do {
           j = IGET(sst->status);
+          if(++spins > limit) break;
       } while(!(j & SST_VRETRACE));
   
       // Wait for active vsync
       do {
           j = IGET(sst->status);
+          if(++spins > limit) break;
       } while(j & SST_VRETRACE);
+      if(spins > limit) {
+          sst1InitNoteWedged("sst1InitMonitorDetect vsync", j, spins);
+          break;
+      }
    }
-
+   spins = 0; limit = sst1InitSpinLimit();
    while(1) {
+      if(++spins > limit) {
+          sst1InitNoteWedged("sst1InitMonitorDetect beam", IGET(sst->status), spins);
+          break;   /* monitorDetected keeps its earlier value */
+      }
       FxU32 firstInit6 = IGET(sst->fbiInit6) & SST_GPIO_3;
       FxU32 hvRetrace = IGET(sst->hvRetrace);
       FxU32 vBeam = hvRetrace & 0x1fff;
@@ -1340,6 +1352,8 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitMonitorDetect(FxU32 *sstbase)
             }
       }
    }
+
+   }  /* [retro3dfx voodoo2] end of the G3 bounded block */
 
    // Override with environment variable...
    envp = GETENV(("SSTV2_MDETECT"));

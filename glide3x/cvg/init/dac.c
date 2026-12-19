@@ -40,6 +40,7 @@
 #include <fxdll.h>
 #include <sst1vid.h>
 #include <sst1init.h>
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 #include "canopus.h"
 
@@ -172,6 +173,7 @@ FxBool sst1InitExecuteDacRdWr(FxU32 *sstbase, sst1InitDacRdWrStruct
 */
 FX_EXPORT FxBool FX_CSTYLE sst1InitDacDetect(FxU32 * sstbase)
 {
+    V2TRACE("sst1InitDacDetect");
     FxU32 n;
     FxU32 fbiInit1_save;
     FxU32 fbiInit2_save;
@@ -196,6 +198,15 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitDacDetect(FxU32 * sstbase)
     //    return FXTRUE;
     //}
 
+    {
+        FxU32 cmd = 0, bar0 = 0;
+        pciGetConfigData(PCI_COMMAND, sst1CurrentBoard->deviceNumber, &cmd);
+        pciGetConfigData(PCI_BASE_ADDRESS_0, sst1CurrentBoard->deviceNumber, &bar0);
+        V2TRACE("  dacdetect: status %08lx fbiInit0 %08lx fbiInit1 %08lx fbiInit2 %08lx pcicmd %08lx bar0 %08lx",
+                (unsigned long)IGET(sst->status), (unsigned long)IGET(sst->fbiInit0),
+                (unsigned long)IGET(sst->fbiInit1), (unsigned long)IGET(sst->fbiInit2),
+                (unsigned long)cmd, (unsigned long)bar0);
+    }
     sst1InitIdleFBINoNOP(sstbase);
 
     /* Save init register states before overwriting them */
@@ -472,6 +483,7 @@ FxBool sst1InitDacDetectICS(FxU32 * sstbase)
 */
 FX_EXPORT FxBool FX_CSTYLE sst1InitCalcGrxClk(FxU32 *sstbase)
 {
+    V2TRACE("sst1InitCalcGrxClk");
     FxU32 clkFreq;
     SstRegs *sst = (SstRegs *) sstbase;
     const char *e;
@@ -1264,6 +1276,7 @@ FxBool sst1InitSetVidModeINI(FxU32 *sstbase, FxU32 video16BPP)
 FX_EXPORT FxBool FX_CSTYLE sst1InitDacIndexedEnable(FxU32 *sstbase,
   FxU32 Enable)
 {
+    V2TRACE("sst1InitDacIndexedEnable");
     FxU32 n, j, dacmir, dacdir, cr0_save;
     static FxU32 fbiInit1_save = 0;
     static FxU32 fbiInit2_save = 0;

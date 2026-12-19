@@ -43,6 +43,7 @@
 #include <fxdll.h>
 #include <sst1vid.h>
 #include <sst1init.h>
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 static int sst1InitFgets(char *, FILE *);
 static int sst1InitFgetc(FILE *);
@@ -78,6 +79,7 @@ static FxBool checkedFileP = FXFALSE;
 */
 FX_ENTRY FxBool FX_CALL sst1InitVoodooFile()
 {
+    V2TRACE("sst1InitVoodooFile");
   static FxBool retVal = FXFALSE;
 
 #ifndef DIRECTX

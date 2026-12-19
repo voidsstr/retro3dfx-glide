@@ -465,6 +465,8 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitRegisters(FxU32 *sstbase)
     if(sst1InitCheckBoard(sstbase) == FXFALSE)
         return(FXFALSE);
 
+    sst1InitClearWedged();   /* [retro3dfx voodoo2] G3: a fresh init */
+
     if(GETENV(("SSTV2_IGNORE_INIT_REGISTERS"))) {
         INIT_PRINTF(("WARNING: Ignoring sst1InitRegisters()...\n"));
         sst1InitIdleFBINoNOP(sstbase);
@@ -1009,6 +1011,10 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitShutdown(FxU32 *sstbase)
     // Make sure that the board info structures are
     // cleared next time sst1InitMapBoard() is called.
     clearBoardInfo = FXTRUE;
+
+    /* [retro3dfx voodoo2] G3: the chip has been reset; waits get their full
+     * bound again. */
+    sst1InitClearWedged();
 
     return(FXTRUE);
 }

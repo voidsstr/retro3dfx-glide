@@ -38,6 +38,7 @@
 #include <fxdll.h>
 #include <sst1vid.h>
 #include <sst1init.h>
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 /* OK, so this should be 1.7, but sometime during the
  * late stages of the original v2 release hell we changed
@@ -56,6 +57,7 @@
 */
 FX_EXPORT FxBool FX_CSTYLE sst1InitGamma(FxU32 *sstbase, double gamma)
 {
+    V2TRACE("sst1InitGamma");
   if(sstbase == NULL) return(FXFALSE);
   if(!sst1InitCheckBoard(sstbase)) return(FXFALSE);
 
@@ -67,6 +69,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitGammaRGB(FxU32 *sstbase,
                                             double gammaG, 
                                             double gammaB)
 {
+    V2TRACE("sst1InitGammaRGB");
   FxU32 
     x,
     gammaTableR[256],

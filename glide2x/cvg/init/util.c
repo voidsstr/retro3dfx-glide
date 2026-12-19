@@ -182,9 +182,35 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitIdleNoNOP(FxU32 *sstbase)
     return(FXTRUE);
 }
 
+/* [retro3dfx voodoo2] G3: bounded waits. 3dfx's idle loops were while(1);
+ * see v2trace.h for the limits and why. */
+volatile FxU32 sst1InitWedged = 0;
+
+FxU32 sst1InitSpinLimit(void)
+{
+    return sst1InitWedged ? V2_SPIN_WEDGED : V2_SPIN_LIMIT;
+}
+
+void sst1InitNoteWedged(const char *where, FxU32 status, FxU32 spins)
+{
+    if(sst1InitWedged < 8)  /* a hung chip hits every wait: log the first few */
+        V2TRACE("%s: WEDGED, status %08lx after %lu reads - giving up",
+                where, (unsigned long)status, (unsigned long)spins);
+    if(sst1InitWedged < 0xffffffffUL)
+        sst1InitWedged++;
+}
+
+void sst1InitClearWedged(void)
+{
+    if(sst1InitWedged)
+        V2TRACE("wedge state cleared (%lu wait(s) had given up)",
+                (unsigned long)sst1InitWedged);
+    sst1InitWedged = 0;
+}
+
 void sst1InitIdleLoop(FxU32 *sstbase, FxBool issueNOP)
 {
-    FxU32 cntr;
+    FxU32 cntr, spins = 0, limit = sst1InitSpinLimit(), st = 0;
     SstRegs *sst = (SstRegs *) sstbase;
 
     if(issueNOP)
@@ -192,21 +218,27 @@ void sst1InitIdleLoop(FxU32 *sstbase, FxBool issueNOP)
 
     cntr = 0;
     while(1) {
-        if(!(sst1InitReturnStatus(sstbase) & SST_BUSY)) {
+        st = sst1InitReturnStatus(sstbase);
+        if(!(st & SST_BUSY)) {
             if(++cntr >= 3)
                 break;
         } else
             cntr = 0;
+        if(++spins > limit) {
+            sst1InitNoteWedged("sst1InitIdleLoop", st, spins);
+            break;
+        }
     }
 }
 
 void sst1InitPciFifoIdleLoop(FxU32 *sstbase)
 {
-    FxU32 cntr;
+    FxU32 cntr, spins = 0, limit = sst1InitSpinLimit(), st = 0;
 
     cntr = 0;
     while(1) {
-        if(((sst1InitReturnStatus(sstbase) & SST_FIFOLEVEL)) == 0x3f) {
+        st = sst1InitReturnStatus(sstbase);
+        if(((st & SST_FIFOLEVEL)) == 0x3f) {
             // Since sst1InitPciFifoIdleLoop is only called when we're trying
             // to "fake" idle during lfb locks, wait for 6 passes to give the
             // hardware time to drain
@@ -214,6 +246,10 @@ void sst1InitPciFifoIdleLoop(FxU32 *sstbase)
                 break;
         } else
             cntr = 0;
+        if(++spins > limit) {
+            sst1InitNoteWedged("sst1InitPciFifoIdleLoop", st, spins);
+            break;
+        }
     }
 }
 
@@ -236,12 +272,20 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitIdleFBI(FxU32 *sstbase)
 
     ISET(sst->nopCMD, 0x0);
     cntr = 0;
-    while(1) {
-        if(!(sst1InitReturnStatus(sstbase) & SST_FBI_BUSY)) {
-            if(++cntr >= 3)
-                break;
-        } else
-            cntr = 0;
+    {
+        FxU32 spins = 0, limit = sst1InitSpinLimit(), st = 0;
+        while(1) {
+            st = sst1InitReturnStatus(sstbase);
+            if(!(st & SST_FBI_BUSY)) {
+                if(++cntr >= 3)
+                    break;
+            } else
+                cntr = 0;
+            if(++spins > limit) {   /* [retro3dfx voodoo2] G3 */
+                sst1InitNoteWedged("sst1InitIdleFBI", st, spins);
+                return(FXFALSE);
+            }
+        }
     }
     return(FXTRUE);
 }
@@ -323,10 +367,17 @@ FX_ENTRY FxBool FX_CALL sst1InitClearSwapPending(FxU32 *sstbase)
 
     // Wait until vsync is inactive to guarantee that swaps queue in the
     // PCI fifo properly
-    while(!(IGET(sst->status) & SST_VRETRACE) ||
-      ((IGET(sst->vRetrace) & 0xfff) > 100) || ((IGET(sst->vRetrace) & 0xfff)
-        < 10))
-        ;
+    {   /* [retro3dfx voodoo2] G3: bounded (video off = no retrace, ever) */
+        FxU32 spins = 0, limit = sst1InitSpinLimit();
+        while(!(IGET(sst->status) & SST_VRETRACE) ||
+          ((IGET(sst->vRetrace) & 0xfff) > 100) || ((IGET(sst->vRetrace) & 0xfff)
+            < 10)) {
+            if(++spins > limit) {
+                sst1InitNoteWedged("sst1InitClearSwapPending vsync", IGET(sst->status), spins);
+                break;
+            }
+        }
+    }
 
     // First swap syncs to Vsync...Subsequent ones do not...
     ISET(sst->swapbufferCMD, 0x1);

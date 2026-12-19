@@ -693,6 +693,11 @@ FX_ENTRY FxU32 * FX_CALL sst1InitGetBaseAddr(FxU32);
 FxBool sst1InitFillDeviceInfo(FxU32 *, sst1DeviceInfoStruct *);
 void sst1InitIdleLoop(FxU32 *, FxBool);
 void sst1InitPciFifoIdleLoop(FxU32 *);
+/* [retro3dfx voodoo2] G3 bounded waits (init/util.c, limits in v2trace.h) */
+extern volatile FxU32 sst1InitWedged;
+FxU32 sst1InitSpinLimit(void);
+void sst1InitNoteWedged(const char *where, FxU32 status, FxU32 spins);
+void sst1InitClearWedged(void);
 void sst1InitClearBoardInfo(void);
 FX_ENTRY FxBool FX_CALL sst1InitCaching(FxU32* sstBase, FxBool enableP);
 FX_ENTRY FxBool FX_CALL sst1InitCachingAMD(FxU32* sstBase, FxBool enableP, FxBool hasP2MTRR);

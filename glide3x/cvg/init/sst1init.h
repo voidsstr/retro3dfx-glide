@@ -141,8 +141,13 @@ p6Fence(void);
 #elif defined(macintosh) && __POWERPC__ && defined(__MWERKS__)
 #  define P6FENCE __eieio()
 #elif defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
-#  define P6FENCE asm("xchg %%eax,%0" : /*outputs*/ : "m" (p6FenceVar) : \
-					"eax");
+/* [retro3dfx voodoo2] volatile + "memory": without them gcc treats the fence
+ * as a pure, movable statement and hoists hardware register reads across it
+ * - the status poll in sst1InitIdleFBINoNOP read the chip ONCE and spun on
+ * the cached value forever (.243, 2026-12-05). 3dfx's MSVC never moved code
+ * across an _asm block; gcc needs to be told. */
+#  define P6FENCE __asm__ __volatile__ ("xchg %%eax,%0" : "+m" (p6FenceVar) : : \
+					"eax", "memory");
 #elif defined(__GNUC__) && defined(__ia64__)
 # define P6FENCE asm volatile ("mf.a" ::: "memory");
 #elif defined(__GNUC__) && defined(__alpha__)
@@ -688,6 +693,11 @@ FX_ENTRY FxU32 * FX_CALL sst1InitGetBaseAddr(FxU32);
 FxBool sst1InitFillDeviceInfo(FxU32 *, sst1DeviceInfoStruct *);
 void sst1InitIdleLoop(FxU32 *, FxBool);
 void sst1InitPciFifoIdleLoop(FxU32 *);
+/* [retro3dfx voodoo2] G3 bounded waits (init/util.c, limits in v2trace.h) */
+extern volatile FxU32 sst1InitWedged;
+FxU32 sst1InitSpinLimit(void);
+void sst1InitNoteWedged(const char *where, FxU32 status, FxU32 spins);
+void sst1InitClearWedged(void);
 void sst1InitClearBoardInfo(void);
 FX_ENTRY FxBool FX_CALL sst1InitCaching(FxU32* sstBase, FxBool enableP);
 FX_ENTRY FxBool FX_CALL sst1InitCachingAMD(FxU32* sstBase, FxBool enableP, FxBool hasP2MTRR);

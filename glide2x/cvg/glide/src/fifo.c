@@ -570,6 +570,9 @@ again:
   {
     FxU32 lastHwRead = gc->cmdTransportInfo.fifoRead;
     FxI32 roomToReadPtr = gc->cmdTransportInfo.roomToReadPtr;
+    /* [retro3dfx voodoo2] G3: bounded. A chip that stops reading its command
+     * FIFO used to hang the game here forever (one PCI read per pass). */
+    FxU32 v2spins = 0, v2limit = sst1InitSpinLimit();
 
     while (roomToReadPtr < blockSize) {
       FxU32 curReadPtr = HW_FIFO_PTR(FXTRUE);
@@ -627,6 +630,13 @@ again:
       /* Have we wrapped yet? */
       if (lastHwRead > curReadPtr) roomToReadPtr += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
       lastHwRead = curReadPtr;
+      if ((roomToReadPtr < blockSize) && (++v2spins > v2limit)) {
+        /* The read pointer has not moved for seconds: the chip is hung.
+         * Pretend there is room so the game can reach grSstWinClose, whose
+         * shutdown resets the chip and gives the monitor back to the VGA. */
+        sst1InitNoteWedged("_FifoMakeRoom", (FxU32)curReadPtr, v2spins);
+        roomToReadPtr = blockSize;
+      }
     }
 
     GR_ASSERT((lastHwRead >= (FxU32)gc->cmdTransportInfo.fifoStart) &&

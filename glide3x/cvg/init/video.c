@@ -39,6 +39,7 @@
 #define SST1INIT_VIDEO_ALLOCATE // allocate data structures for video timing
 #include <sst1vid.h>
 #include <sst1init.h>
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 #ifdef H3D
 #include <h3dglide.h>
@@ -58,6 +59,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitVideo(FxU32 *sstbase,
   GrScreenResolution_t screenResolution, GrScreenRefresh_t screenRefresh,
   void *placeHolder)
 {
+    V2TRACE("sst1InitVideo");
     FxU32 memSizeInPages;
     sst1VideoTimingStruct *videoTiming;
     FxU32 colorBuffs, auxBuffs;
@@ -117,6 +119,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitVideoBuffers(FxU32 *sstbase,
   FxU32 nColorBuffs, FxU32 nAuxBuffs, sst1VideoTimingStruct *altVideoTiming,
   FxBool switchPassThru)
 {
+    V2TRACE("sst1InitVideoBuffers");
     FxU32 n, vtmp;
     SstRegs *sst = (SstRegs *) sstbase;
     sst1VideoTimingStruct *sstVideoRez;
@@ -484,9 +487,19 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitVideoBuffers(FxU32 *sstbase,
             if(envp && (SSCANF(envp, "%i", &vtmp) == 1)) {
                 INIT_PRINTF(("sst1InitVideo(): Setting Video Filtering Treshold to 0x%x...\n", vtmp));
                 ISET(sst->videoFilterRgbThreshold, vtmp);
-            } else
-                // ISET(sst->videoFilterRgbThreshold, 0x180c18);
-                ISET(sst->videoFilterRgbThreshold, 0x080408);
+            } else {
+                /* [retro3dfx voodoo2] 0x180c18, 3dfx's own alternative (it
+                 * sat commented out here), instead of 0x080408. The filter
+                 * blends neighbours only when they differ by less than the
+                 * threshold, and one RGB565 dither step is exactly 8/4/8 in
+                 * 8-bit terms - so 0x080408 sits ON the dither step and, with
+                 * a strict compare, leaves the dither grain unfiltered (the
+                 * "grainy" Quake II / SiN on .243, 2026-12-05). 3 steps
+                 * smooths dither and shallow gradients and still leaves real
+                 * texture edges alone. SSTV2_VIDEO_FILTER_THRESHOLD overrides. */
+                V2TRACE("  video filter threshold 0x180c18 (default)");
+                ISET(sst->videoFilterRgbThreshold, 0x180c18);
+            }
         } else
             INIT_PRINTF(("sst1InitVideo(): Disabling Video Filtering...\n"));
     }
@@ -902,6 +915,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitSetVidClk(FxU32 *sstbase, float vidClkFreq)
 FX_EXPORT FxBool FX_CSTYLE sst1InitSetGrxClk(FxU32 *sstbase,
                                              sst1ClkTimingStruct *sstGrxClk)
 {
+    V2TRACE("sst1InitSetGrxClk");
     FxBool retVal = FXFALSE;
     int helper = (GETENV(("SSTV2_DEBUGDAC"))) ? 1 : 0;
     SstRegs *sst = (SstRegs *) sstbase;
@@ -1290,19 +1304,31 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitMonitorDetect(FxU32 *sstbase)
 
    // Wait for for monitor to sync...
    sst1InitIdle(sstbase);
+   {  /* [retro3dfx voodoo2] G3: bounded - with the video off there is no retrace */
+   FxU32 spins = 0, limit = sst1InitSpinLimit();
    for(k=0; k<(sst1CurrentBoard->fbiVideoRefresh>>2); k++) {
       // Wait for inactive vsync...
       do {
           j = IGET(sst->status);
+          if(++spins > limit) break;
       } while(!(j & SST_VRETRACE));
   
       // Wait for active vsync
       do {
           j = IGET(sst->status);
+          if(++spins > limit) break;
       } while(j & SST_VRETRACE);
+      if(spins > limit) {
+          sst1InitNoteWedged("sst1InitMonitorDetect vsync", j, spins);
+          break;
+      }
    }
-
+   spins = 0; limit = sst1InitSpinLimit();
    while(1) {
+      if(++spins > limit) {
+          sst1InitNoteWedged("sst1InitMonitorDetect beam", IGET(sst->status), spins);
+          break;   /* monitorDetected keeps its earlier value */
+      }
       FxU32 firstInit6 = IGET(sst->fbiInit6) & SST_GPIO_3;
       FxU32 hvRetrace = IGET(sst->hvRetrace);
       FxU32 vBeam = hvRetrace & 0x1fff;
@@ -1326,6 +1352,8 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitMonitorDetect(FxU32 *sstbase)
             }
       }
    }
+
+   }  /* [retro3dfx voodoo2] end of the G3 bounded block */
 
    // Override with environment variable...
    envp = GETENV(("SSTV2_MDETECT"));

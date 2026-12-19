@@ -40,6 +40,7 @@
 #include <fxdll.h>
 #include <sst1vid.h>
 #include <sst1init.h>
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 #include "canopus.h"
 
@@ -181,9 +182,35 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitIdleNoNOP(FxU32 *sstbase)
     return(FXTRUE);
 }
 
+/* [retro3dfx voodoo2] G3: bounded waits. 3dfx's idle loops were while(1);
+ * see v2trace.h for the limits and why. */
+volatile FxU32 sst1InitWedged = 0;
+
+FxU32 sst1InitSpinLimit(void)
+{
+    return sst1InitWedged ? V2_SPIN_WEDGED : V2_SPIN_LIMIT;
+}
+
+void sst1InitNoteWedged(const char *where, FxU32 status, FxU32 spins)
+{
+    if(sst1InitWedged < 8)  /* a hung chip hits every wait: log the first few */
+        V2TRACE("%s: WEDGED, status %08lx after %lu reads - giving up",
+                where, (unsigned long)status, (unsigned long)spins);
+    if(sst1InitWedged < 0xffffffffUL)
+        sst1InitWedged++;
+}
+
+void sst1InitClearWedged(void)
+{
+    if(sst1InitWedged)
+        V2TRACE("wedge state cleared (%lu wait(s) had given up)",
+                (unsigned long)sst1InitWedged);
+    sst1InitWedged = 0;
+}
+
 void sst1InitIdleLoop(FxU32 *sstbase, FxBool issueNOP)
 {
-    FxU32 cntr;
+    FxU32 cntr, spins = 0, limit = sst1InitSpinLimit(), st = 0;
     SstRegs *sst = (SstRegs *) sstbase;
 
     if(issueNOP)
@@ -191,21 +218,27 @@ void sst1InitIdleLoop(FxU32 *sstbase, FxBool issueNOP)
 
     cntr = 0;
     while(1) {
-        if(!(sst1InitReturnStatus(sstbase) & SST_BUSY)) {
+        st = sst1InitReturnStatus(sstbase);
+        if(!(st & SST_BUSY)) {
             if(++cntr >= 3)
                 break;
         } else
             cntr = 0;
+        if(++spins > limit) {
+            sst1InitNoteWedged("sst1InitIdleLoop", st, spins);
+            break;
+        }
     }
 }
 
 void sst1InitPciFifoIdleLoop(FxU32 *sstbase)
 {
-    FxU32 cntr;
+    FxU32 cntr, spins = 0, limit = sst1InitSpinLimit(), st = 0;
 
     cntr = 0;
     while(1) {
-        if(((sst1InitReturnStatus(sstbase) & SST_FIFOLEVEL)) == 0x3f) {
+        st = sst1InitReturnStatus(sstbase);
+        if(((st & SST_FIFOLEVEL)) == 0x3f) {
             // Since sst1InitPciFifoIdleLoop is only called when we're trying
             // to "fake" idle during lfb locks, wait for 6 passes to give the
             // hardware time to drain
@@ -213,6 +246,10 @@ void sst1InitPciFifoIdleLoop(FxU32 *sstbase)
                 break;
         } else
             cntr = 0;
+        if(++spins > limit) {
+            sst1InitNoteWedged("sst1InitPciFifoIdleLoop", st, spins);
+            break;
+        }
     }
 }
 
@@ -235,12 +272,20 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitIdleFBI(FxU32 *sstbase)
 
     ISET(sst->nopCMD, 0x0);
     cntr = 0;
-    while(1) {
-        if(!(sst1InitReturnStatus(sstbase) & SST_FBI_BUSY)) {
-            if(++cntr >= 3)
-                break;
-        } else
-            cntr = 0;
+    {
+        FxU32 spins = 0, limit = sst1InitSpinLimit(), st = 0;
+        while(1) {
+            st = sst1InitReturnStatus(sstbase);
+            if(!(st & SST_FBI_BUSY)) {
+                if(++cntr >= 3)
+                    break;
+            } else
+                cntr = 0;
+            if(++spins > limit) {   /* [retro3dfx voodoo2] G3 */
+                sst1InitNoteWedged("sst1InitIdleFBI", st, spins);
+                return(FXFALSE);
+            }
+        }
     }
     return(FXTRUE);
 }
@@ -266,12 +311,26 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitIdleFBINoNOP(FxU32 *sstbase)
 
     // ISET(sst->nopCMD, 0x0);
     cntr = 0;
-    while(1) {
-        if(!(sst1InitReturnStatus(sstbase) & SST_FBI_BUSY)) {
-            if(++cntr > 5)
-                break;
-        } else
-            cntr = 0;
+    {
+        /* [retro3dfx voodoo2] BOUNDED. 3dfx's loop was while(1): a chip that
+         * never reports idle - or a mapping that reads 0xffffffff - hung the
+         * calling game forever (seen on .243, 2026-12-05, in
+         * sst1InitDacDetect). ~1M status reads is well over a second on any
+         * PCI bus; a real idle takes microseconds. */
+        FxU32 spins = 0, st = 0;
+        while(1) {
+            st = sst1InitReturnStatus(sstbase);
+            if(!(st & SST_FBI_BUSY)) {
+                if(++cntr > 5)
+                    break;
+            } else
+                cntr = 0;
+            if(++spins > 0x100000) {
+                V2TRACE("sst1InitIdleFBINoNOP: WEDGED, status %08lx after %lu reads - giving up",
+                        (unsigned long)st, (unsigned long)spins);
+                return(FXFALSE);
+            }
+        }
     }
     return(FXTRUE);
 }
@@ -308,10 +367,17 @@ FX_ENTRY FxBool FX_CALL sst1InitClearSwapPending(FxU32 *sstbase)
 
     // Wait until vsync is inactive to guarantee that swaps queue in the
     // PCI fifo properly
-    while(!(IGET(sst->status) & SST_VRETRACE) ||
-      ((IGET(sst->vRetrace) & 0xfff) > 100) || ((IGET(sst->vRetrace) & 0xfff)
-        < 10))
-        ;
+    {   /* [retro3dfx voodoo2] G3: bounded (video off = no retrace, ever) */
+        FxU32 spins = 0, limit = sst1InitSpinLimit();
+        while(!(IGET(sst->status) & SST_VRETRACE) ||
+          ((IGET(sst->vRetrace) & 0xfff) > 100) || ((IGET(sst->vRetrace) & 0xfff)
+            < 10)) {
+            if(++spins > limit) {
+                sst1InitNoteWedged("sst1InitClearSwapPending vsync", IGET(sst->status), spins);
+                break;
+            }
+        }
+    }
 
     // First swap syncs to Vsync...Subsequent ones do not...
     ISET(sst->swapbufferCMD, 0x1);
@@ -368,6 +434,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitVgaPassCtrl(FxU32 *sstbase, FxU32 enable)
 */
 FX_EXPORT FxBool FX_CSTYLE sst1InitResetTmus(FxU32 *sstbase)
 {
+    V2TRACE("sst1InitResetTmus");
   volatile int delay;
   SstRegs *sst = (SstRegs *) sstbase;
   FxU32 allowTexturing = (GETENV(("SSTV2_TEXMAP_DISABLE"))) ? 0 : 1;
@@ -539,8 +606,9 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitResetFbi(FxU32 *sstbase)
 #ifdef SET
 #undef SET
 #endif
-#define GET(s)       (*s)
-#define SET(d, s)    ((*d) = s)
+/* [retro3dfx voodoo2] volatile: see sst1init.h P6FENCE */
+#define GET(s)       (*(volatile FxU32 *)(s))
+#define SET(d, s)    ((*(volatile FxU32 *)(d)) = s)
 #endif /* !SET_BSWAP */
 
 /*
@@ -610,6 +678,7 @@ FX_EXPORT FxU32 FX_CSTYLE sst1InitRead32(FxU32 *addr)
 FX_ENTRY FxBool FX_CALL sst1InitCmdFifo(FxU32 *sstbase, FxBool enable, 
   unsigned long *virtAddrStart, FxU32 *memAddrStart, FxU32 *size, FxSet32Proc set32Proc)
 {
+    V2TRACE("sst1InitCmdFifo");
     SstRegs *sst = (SstRegs *) sstbase;
     FxU32 fbiInit, fifoStart, fifoSize;
     FxBool directExec = (GETENV(("SSTV2_CMDFIFO_DIRECT"))) ? FXTRUE : FXFALSE;

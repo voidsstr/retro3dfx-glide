@@ -170,6 +170,20 @@
 
 #include "fxglide.h"
 #include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
+#include "v2shot.h"   /* [retro3dfx voodoo2] FX_V2_SHOT frame capture */
+
+#if defined(_WIN32) || defined(__WIN32__)
+static int
+v2shot_read_back(unsigned long w, unsigned long h, unsigned long stride, void *dst)
+{
+  return grLfbReadRegion(GR_BUFFER_BACKBUFFER, 0, 0, w, h, stride, dst) ? 1 : 0;
+}
+#define V2SHOT_ON_SWAP(gc) \
+  v2shot_on_swap((unsigned long)(gc)->state.screen_width, \
+                 (unsigned long)(gc)->state.screen_height, v2shot_read_back)
+#else
+#define V2SHOT_ON_SWAP(gc) ((void)0)
+#endif
 #include "fxinline.h"
 
 #if GLIDE_HW_TRI_SETUP
@@ -763,6 +777,7 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
 
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 88);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",swapInterval);
+  V2SHOT_ON_SWAP(gc);   /* [retro3dfx voodoo2] FX_V2_SHOT: the finished frame */
 
 #if (GLIDE_PLATFORM & GLIDE_HW_CVG)
   if (gc->hwDep.cvgDep.singleBufferP) return;
@@ -794,8 +809,14 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
    * counter is only 3 bits so we don't want it to overflow also the
    * latency gets too long.
    */
-  while (grBufferNumPending() > 6)
-    ;
+  {  /* [retro3dfx voodoo2] G3: bounded - each pass is one status read */
+    FxU32 v2spins = 0, v2limit = sst1InitSpinLimit();
+    while (grBufferNumPending() > 6)
+      if (++v2spins > v2limit) {
+        sst1InitNoteWedged("grBufferSwap pending", (FxU32)grBufferNumPending(), v2spins);
+        break;
+      }
+  }
   
   /* if the interval is non-zero turn on VSYNC waiting */
   vSync = (swapInterval > 0);

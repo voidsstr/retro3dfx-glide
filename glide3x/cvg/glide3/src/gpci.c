@@ -235,6 +235,7 @@
 #include <fxdll.h>
 #include <glide.h>
 #include "fxglide.h"
+#include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 
 #if GLIDE3
 #define kRevisionOffset 0x00UL
@@ -343,10 +344,13 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   switch( ul_reason_for_call ) {
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
+    V2TRACE("DllMain: PROCESS_DETACH (process exit %d)", lpReserved != NULL);
     grGlideShutdown();
 #if DIRECTX
+    V2TRACE("  pciClose");
     pciClose();
 #endif
+    V2TRACE("  detach done");
     break;
   case DLL_PROCESS_ATTACH:
 #if DIRECTX
@@ -437,7 +441,9 @@ _grSstDetectResources(void)
         devRegs = fxHalMapBoard(device);
         curDev = halInfo->boardInfo + device;
 #else /* !GLIDE_INIT_HAL */
+        V2TRACE("detect: device %lu map", (unsigned long)device);
         devRegs = (SstRegs*)sst1InitMapBoard(device);
+        V2TRACE("  devRegs %08lx", (unsigned long)devRegs);
         if (devRegs != NULL) {
           if (sst1InitGetDeviceInfo((FxU32*)devRegs, &dummyDevInfo)) {
             dummyDevInfo.virtAddr[0] = devRegs;
@@ -469,8 +475,13 @@ _grSstDetectResources(void)
            * pair then we don't want to waste mtrr's that we're never
            * really going to write to.  
            */
-          if (!inSliPairP) sst1InitCaching((FxU32*)devRegs, FXTRUE);
+          if (!inSliPairP) {
+            V2TRACE("  caching");
+            sst1InitCaching((FxU32*)devRegs, FXTRUE);
+            V2TRACE("  caching done");
+          }
 
+          V2TRACE("  sst1InitRegisters");
           if (!sst1InitRegisters((FxU32*)devRegs) ||
               !sst1InitGetDeviceInfo((FxU32*)devRegs, &dummyDevInfo)) goto __errRegFailure;
           curDev = &dummyDevInfo;
@@ -672,7 +683,9 @@ _GlideInitEnvironment(void)
   {
 #if GL_X86
     /* Get CPU Info */
+    V2TRACE("_GlideInitEnvironment: cpuid");
     _cpuid (&_GlideRoot.CPUType);
+    V2TRACE("  cpu %s family %d model %d feat %x", _GlideRoot.CPUType.v_name, (int)_GlideRoot.CPUType.family, (int)_GlideRoot.CPUType.model, (unsigned)_GlideRoot.CPUType.feature);
 
     /* Check for vendor specific optimization cases */
     GDBG_INFO( 0,"   CPU Vendor: %s\n", _GlideRoot.CPUType.v_name);
@@ -799,7 +812,10 @@ _GlideInitEnvironment(void)
   _GlideRoot.current_sst = 0;                    /* make sure there's a valid GC */
   _GlideRoot.curGC = &_GlideRoot.GCs[0];         /* just for 'booting' the library */
   {
-    const FxBool hwDetectP = _grSstDetectResources();
+    FxBool hwDetectP;
+    V2TRACE("_grSstDetectResources");
+    hwDetectP = _grSstDetectResources();
+    V2TRACE("  hwDetect %d", (int)hwDetectP);
 
     if (!hwDetectP) {
       char s[128];

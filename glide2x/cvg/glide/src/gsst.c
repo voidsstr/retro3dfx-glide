@@ -1573,60 +1573,10 @@ __errSliExit:
      Splash Screen
      --------------------------------------------------------*/
 #ifdef GLIDE_SPLASH
-#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
-  if (!_GlideRoot.environment.noSplash) {
-    HMODULE newSplash = LoadLibrary("3dfxspl2.dll");
-
-    if (newSplash) {
-      GrState glideState;
-      FxBool didLoad;
-      GrSplashProc fxSplash;
-      GrSplashInitProc fxSplashInit;
-      GrSplashPlugProc fxSplashPlug;
-      GrSplashShutdownProc fxSplashShutdown;
-
-      fxSplash = (GrSplashProc)GetProcAddress(newSplash, "_fxSplash@20");
-      fxSplashInit = (GrSplashInitProc)GetProcAddress(newSplash, "_fxSplashInit@24");
-      fxSplashPlug = (GrSplashPlugProc)GetProcAddress(newSplash, "_fxSplashPlug@16");
-      fxSplashShutdown = (GrSplashShutdownProc)GetProcAddress(newSplash, "_fxSplashShutdown@0");
-
-      didLoad = ((fxSplash != NULL) &&
-                 (fxSplashInit != NULL) &&
-                 (fxSplashPlug != NULL) &&
-                 (fxSplashShutdown != NULL));
-
-      if (didLoad & 0/* [dBorca] i am evil! harr-harr */) {
-        /* new style DLL */
-        grGlideGetState(&glideState);
-        didLoad = fxSplashInit(hWnd,
-                               gc->state.screen_width, gc->state.screen_height,
-                               nColBuffers, nAuxBuffers,
-                               format);
-        if (didLoad) {
-          fxSplash(0.0f, 0.0f, 
-                   (float)gc->state.screen_width,
-                   (float)gc->state.screen_height,
-                   0);
-          fxSplashShutdown();
-          _GlideRoot.environment.noSplash = 1;
-        }
-        grGlideSetState((const void*)&glideState);
-      } else {
-        /* old style DLL */
-        typedef int (FX_CALL *GrSplashOld) (FxU32 hWind, FxU32 scrWidth, FxU32 scrHeight, FxU32 nAuxBuffers);
-        GrSplashOld fxSplashOld = (GrSplashOld)GetProcAddress(newSplash, "_fxSplash@16");
-        if (fxSplashOld) {
-            grGlideGetState(&glideState);
-            fxSplashOld(hWnd, gc->state.screen_width, gc->state.screen_height, nAuxBuffers);
-            _GlideRoot.environment.noSplash = 1;
-	    grGlideSetState((const void*)&glideState);
-	}
-      }
-
-      FreeLibrary(newSplash);
-    }
-  }
-#endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
+  /* [retro3dfx voodoo2] No splash plugin: 3dfx's Glide first tried
+   * LoadLibrary("3dfxspl2.dll") here, and the DLL that answered - from SYSTEM, or
+   * from a game's own folder, which Windows searches first - drew 3dfx's art.
+   * The splash is now always our own grSplash (gsplash.c). */
 
         /* If it's still 0, then do the old one */
   if (!_GlideRoot.environment.noSplash) {
