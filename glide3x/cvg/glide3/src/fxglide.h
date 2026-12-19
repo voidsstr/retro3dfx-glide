@@ -1152,6 +1152,20 @@ typedef struct GrGC_s
 #endif /* GLIDE_DISPATCH_SETUP || GLIDE_DISPATCH_DOWNLOAD */
 
   struct cmdTransportInfo {
+    /* [retro3dfx voodoo2] The first eleven fields are the COMMAND_TRANSPORT
+     * extension's ABI, in the order 3dfx published it (the H5 Glide 3
+     * header: "Everything after this point is not exposed via the
+     * COMMAND_TRANSPORT extension"). grCommandTransportInfoExt2 hands
+     * a pointer to THIS struct to 3dfx's OpenGL ICD (3dfxvgl.dll), which
+     * then writes its own packets at fifoPtr, takes fifoRoom down by what
+     * it wrote and calls grCommandTransportMakeRoomExt2 when it runs out -
+     * so the ICD and Glide share one write pointer and never overwrite
+     * each other. 3dfxvgl reads fifoPtr at +0x0c, fifoRoom at +0x14 (its
+     * own debug strings name them) and **ptrLostContext at +0x28; the
+     * offsets are pinned at compile time in diget.c. Until this build
+     * the cvg struct began triPacketHdr, cullStripHdr, paramMask,
+     * fifoStart... and Glide offered no transport, so the ICD fell back
+     * to one grDrawTriangle per triangle. */
     FxU32  triPacketHdr; /* Pre-computed packet header for
                           * independent triangles. 
                           */
@@ -1169,15 +1183,6 @@ typedef struct GrGC_s
                           * information is sent as packed.
                           */
     
-    /* Basic command fifo characteristics. These should be
-     * considered logically const after their initialization.
-     */
-    FxU32* fifoStart;    /* Virtual address of start of fifo */
-    FxU32* fifoEnd;      /* Virtual address of fba fifo */
-    FxU32  fifoOffset;   /* Offset from hw base to fifo start */
-    FxU32  fifoSize;     /* Size in bytes of the fifo */
-    FxU32  fifoJmpHdr;   /* Type0 packet for jmp to fifo start */
-    
     FxU32* fifoPtr;      /* Current write pointer into fifo */
     unsigned long fifoRead;     /* Last known hw read ptr. 
                           * This is the sli master, if enabled.
@@ -1187,6 +1192,34 @@ typedef struct GrGC_s
      * the appropriate condition.
      */
     FxI32  fifoRoom;     /* Space until next fifo check */
+
+    /* The Voodoo 2 counts the CMDFIFO writes itself (hole counting), so
+     * a client never bumps: autoBump is always set, and bumpPos sits
+     * past any address the FIFO can reach. */
+    FxBool autoBump;     /* Are we auto bumping (aka hole counting?) */
+    FxU32
+      *lastBump,         /* Last ptr where we bumped. */
+      *bumpPos;          /* Next place to bump */
+    FxU32
+      bumpSize;          /* # of DWORDS per bump */
+
+    FxU32 **ptrLostContext; /* **ptrLostContext != 0: the context is
+                             * gone - a fullscreen Voodoo 2 never loses
+                             * it, so this reaches a 0 that stays 0 */
+
+    /* Internal bookkeeping information - Everything after this point
+     * is not exposed via the COMMAND_TRANSPORT extension 
+     */
+
+    /* Basic command fifo characteristics. These should be
+     * considered logically const after their initialization.
+     */
+    FxU32* fifoStart;    /* Virtual address of start of fifo */
+    FxU32* fifoEnd;      /* Virtual address of fba fifo */
+    FxU32  fifoOffset;   /* Offset from hw base to fifo start */
+    FxU32  fifoSize;     /* Size in bytes of the fifo */
+    FxU32  fifoJmpHdr;   /* Type0 packet for jmp to fifo start */
+    
     FxI32  roomToReadPtr;/* Bytes until last known hw ptr */
     FxI32  roomToEnd;    /* # of bytes until last usable address before fifoEnd */
 
@@ -1967,6 +2000,17 @@ ASSERT_FAULT_IMMED((unsigned long)gc->cmdTransportInfo.fifoPtr < (unsigned long)
 
 void GR_CDECL
 _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine);
+
+/* [retro3dfx voodoo2] diget.c: the COMMAND_TRANSPORT extension. Sets the
+ * exposed fields Glide itself never reads (autoBump, lastBump, bumpPos,
+ * bumpSize, ptrLostContext); called when the FIFO is set up and again
+ * when a client asks for the struct. */
+void
+_grCmdTransportExposeInit(struct cmdTransportInfo *cti);
+/* non-zero unless FX_V2_CMD_TRANSPORT=0 withdrew the extension */
+int
+_grCmdTransportOn(void);
+extern FxU32 _grCtInfoCalls, _grCtRoomCalls;   /* [retro3dfx voodoo2] diget.c */
 
 #define GR_CHECK_FOR_ROOM(__n, __p) \
 do { \

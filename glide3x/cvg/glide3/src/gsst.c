@@ -1335,6 +1335,9 @@ __errSliExit:
          */
         gc->cmdTransportInfo.fifoPtr  = gc->cmdTransportInfo.fifoStart;
         gc->cmdTransportInfo.fifoRead = HW_FIFO_PTR(FXTRUE);
+
+        /* [retro3dfx voodoo2] the COMMAND_TRANSPORT fields Glide never reads */
+        _grCmdTransportExposeInit(&gc->cmdTransportInfo);
       }
 
       /* We expect that lfb writes will *NOT* go through the fifo, and that the
@@ -1591,6 +1594,9 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
   GR_BEGIN_NOFIFOCHECK("grSstWinClose", 80);
   GDBG_INFO_MORE(gc->myLevel,"()\n");
   V2TRACE("grSstWinClose (open %d)", gc ? (int)gc->open : -1);
+  V2TRACE("  COMMAND_TRANSPORT %s: InfoExt2 %lu call(s), MakeRoomExt2 %lu call(s)",
+          _grCmdTransportOn() ? "offered" : "withdrawn",
+          (unsigned long)_grCtInfoCalls, (unsigned long)_grCtRoomCalls);
 
   retVal = ((gc != NULL) && gc->open);
   if (retVal) {

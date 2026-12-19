@@ -696,7 +696,11 @@ GR_DIENTRY(grGetString, const char *, (FxU32 pname))
 
   switch(pname) {
   case GR_EXTENSION:
-    return "CHROMARANGE TEXCHROMA TEXMIRROR PALETTE6666 FOGCOORD RESOLUTION";
+    /* [retro3dfx voodoo2] 3dfxvgl.dll looks for " COMMAND_TRANSPORT " with
+     * a space on EACH side, in this raw string */
+    return _grCmdTransportOn()
+      ? "CHROMARANGE TEXCHROMA TEXMIRROR PALETTE6666 FOGCOORD COMMAND_TRANSPORT RESOLUTION"
+      : "CHROMARANGE TEXCHROMA TEXMIRROR PALETTE6666 FOGCOORD RESOLUTION";
   case GR_HARDWARE:
     return "Voodoo2";
   case GR_RENDERER:
@@ -835,6 +839,103 @@ typedef struct {
     GrProc      proc;
 } GrExtensionTuple;
 
+/*-------------------------------------------------------------------
+  [retro3dfx voodoo2] COMMAND_TRANSPORT (grCommandTransportInfoExt2 /
+  grCommandTransportMakeRoomExt2), the extension 3dfx's Voodoo 2 OpenGL
+  ICD (3dfxvgl.dll, 3.02.02 kit) draws through. 3dfx's own glide3x.dll
+  3.03.00.0670 has it; the GPL source this Glide is built from does not,
+  so with this Glide the ICD fell back to one grDrawTriangle per triangle:
+  a Quake II demo in the 86Box Voodoo 2 sent 3-vertex independent-triangle
+  packets where 3dfx's Glide carried the ICD's own 4-vertex strips, and
+  ran 7% slower (33.17 against 35.67 fps, 3 runs each, 2026-12-19).
+
+  What the ICD expects, read from 3dfxvgl.dll itself:
+  - it turns the path on when grGetProcAddress returns InfoExt2, the
+    hardware string is Voodoo2 / Voodoo Banshee / Voodoo3 and
+    __GL_FORCE_HW is unset or non-zero;
+  - it keeps the pointer InfoExt2 returns, writes whole packets at
+    fifoPtr (+0x0c), subtracts their size from fifoRoom (+0x14), and
+    first calls MakeRoomExt2(bytes, file, line) - __stdcall: nothing pops
+    the arguments after the call - when fifoRoom is short;
+  - it drops a draw while **ptrLostContext (+0x28) is non-zero;
+  - it calls InfoExt2 again, discarding the result, after a batch of
+    state changes: that is the point where Glide's lazily-held state
+    must reach the FIFO, ahead of the packets the ICD writes itself.
+
+  FX_V2_CMD_TRANSPORT=0 withdraws the extension (the 0.1 behaviour).
+  -------------------------------------------------------------------*/
+#include <stddef.h>
+#if defined(__i386__) || defined(_M_IX86)
+#define FXCT_ABI(f, off) \
+  typedef char fxct_abi_##f[(offsetof(struct cmdTransportInfo, f) == (off)) ? 1 : -1]
+FXCT_ABI(triPacketHdr,   0x00);
+FXCT_ABI(cullStripHdr,   0x04);
+FXCT_ABI(paramMask,      0x08);
+FXCT_ABI(fifoPtr,        0x0c);
+FXCT_ABI(fifoRead,       0x10);
+FXCT_ABI(fifoRoom,       0x14);
+FXCT_ABI(autoBump,       0x18);
+FXCT_ABI(lastBump,       0x1c);
+FXCT_ABI(bumpPos,        0x20);
+FXCT_ABI(bumpSize,       0x24);
+FXCT_ABI(ptrLostContext, 0x28);
+#undef FXCT_ABI
+#endif
+
+/* a fullscreen Voodoo 2 never loses its context */
+static FxU32  _grCtLostFlag;
+static FxU32 *_grCtLostPtr = &_grCtLostFlag;
+
+void
+_grCmdTransportExposeInit(struct cmdTransportInfo *cti)
+{
+  cti->autoBump       = FXTRUE;
+  cti->lastBump       = cti->fifoStart;
+  cti->bumpPos        = (FxU32 *)(~(unsigned long)0 & ~(unsigned long)3);
+  cti->bumpSize       = 0;
+  _grCtLostFlag       = 0;
+  cti->ptrLostContext = &_grCtLostPtr;
+}
+
+static int _grCtMode = -1;
+
+int
+_grCmdTransportOn(void)
+{
+  if (_grCtMode < 0) {
+    const char *e = GETENV("FX_V2_CMD_TRANSPORT");
+    _grCtMode = !(e && e[0] == '0' && e[1] == '\0');
+  }
+  return _grCtMode;
+}
+
+/* how often the ICD called each one, for the trace at grSstWinClose: a run
+ * that drew through the path shows InfoExt2 at every state batch and
+ * MakeRoomExt2 at every FIFO wrap; the fallback path calls neither */
+FxU32 _grCtInfoCalls, _grCtRoomCalls;
+
+static struct cmdTransportInfo * FX_CALL
+_grCommandTransportInfoExt2(void)
+{
+  GR_DCL_GC;
+
+  _grCtInfoCalls++;
+
+  /* the client is about to write packets of its own: commit Glide's
+   * pending state first, as a draw call would */
+  if (gc->open)
+    GR_FLUSH_STATE();
+  _grCmdTransportExposeInit(&gc->cmdTransportInfo);
+  return &gc->cmdTransportInfo;
+}
+
+static void FX_CALL
+_grCommandTransportMakeRoomExt2(const FxI32 blockSize, const char *fName, const int fLine)
+{
+  _grCtRoomCalls++;
+  _FifoMakeRoom(blockSize, fName, fLine);
+}
+
 #if HAVE_TEXUS2
 FX_ENTRY void FX_CALL txImgQuantize (char *dst, char *src, int w, int h, FxU32 format, FxU32 dither);
 FX_ENTRY void FX_CALL txMipQuantize (void *pxMip, void *txMip, int fmt, FxU32 d, FxU32 comp);
@@ -865,6 +966,13 @@ GR_DIENTRY(grGetProcAddress, GrProc, (char *procName))
 
     if (!strcmp(procName, "grDrawTextureLineExt"))
       return (GrProc)_GlideRoot.deviceArchProcs.curLineProc;
+
+    if (_grCmdTransportOn()) {
+      if (!strcmp(procName, "grCommandTransportInfoExt2"))
+        return (GrProc)_grCommandTransportInfoExt2;
+      if (!strcmp(procName, "grCommandTransportMakeRoomExt2"))
+        return (GrProc)_grCommandTransportMakeRoomExt2;
+    }
 
     tuple = &_extensionTable[0];
 
