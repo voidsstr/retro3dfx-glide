@@ -2765,6 +2765,7 @@ getThreadValueFast() {
 
 #ifdef __GNUC__
 
+extern FxU32 _grTlsFast; /* [retro3dfx TLSFAST] gthread.c: 1 = the TEB read below, 0 = TlsGetValue */
 static __inline unsigned long getThreadValueFast (void)
 {
  /* [retro3dfx] Ported from the h3 tree (commit a71eb3f, verified on .124).
@@ -2776,6 +2777,12 @@ static __inline unsigned long getThreadValueFast (void)
   * lives in ExpansionSlots - NOT at TEB+tlsOffset - and the raw read faulted
   * (NULL+0x1c) in grGetString's GR_DCL_GC. TlsGetValue is the ABI-correct
   * accessor for any index/OS. */
+ if (_grTlsFast) { /* [retro3dfx TLSFAST] NT, index < 64 (h5tlsfast.h): TlsGetValue's own load, inline */
+  unsigned long v; /* [retro3dfx TLSFAST] */
+  /* [retro3dfx TLSFAST] "memory": the compiler orders it as it ordered the TlsGetValue call (never across a setThreadValue) */
+  __asm__ __volatile__ ("movl %%fs:(%1), %0" : "=r" (v) : "r" (_GlideRoot.tlsOffset) : "memory"); /* [retro3dfx TLSFAST] */
+  return v; /* [retro3dfx TLSFAST] */
+ } /* [retro3dfx TLSFAST] */
  return (unsigned long) TlsGetValue(_GlideRoot.tlsIndex);
 }
 

@@ -37,6 +37,11 @@
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
 #include <windows.h>
 #endif
+#include "h5tlsfast.h" /* [retro3dfx TLSFAST] */
+/* [retro3dfx TLSFAST] 1: getThreadValueFast() (fxglide.h, mingw) reads fs:[tlsOffset] itself; */
+/* [retro3dfx TLSFAST] 0 - before initThreadStorage, after freeThreadStorage, FX_GLIDE_TLSFAST=0, */
+/* [retro3dfx TLSFAST] Windows 9x or an index of 64 or more - TlsGetValue (h5tlsfast.h) */
+FxU32 _grTlsFast; /* [retro3dfx TLSFAST] */
 
 static CRITICAL_SECTION criticalSectionObject;
 static DWORD            tlsIndex;
@@ -96,6 +101,9 @@ initThreadStorage( void )
     else {
       _GlideRoot.tlsOffset = WNT_TLS_INDEX_TO_OFFSET(_GlideRoot.tlsIndex);
     }
+#if defined(__GNUC__) /* [retro3dfx TLSFAST] the TEB read needs this tlsOffset, so it is decided here */
+    _grTlsFast = (FxU32)h5tls_fast_ok(_GlideRoot.tlsIndex, hwcIsOSWin9x(), GETENV("FX_GLIDE_TLSFAST")); /* [retro3dfx TLSFAST] */
+#endif /* [retro3dfx TLSFAST] */
 #endif
   }
 } /* initThreadStorage */
@@ -123,6 +131,7 @@ unsigned long getThreadValue(void)
 void freeThreadStorage( void )
 {
   if( threadInit ) {
+    _grTlsFast = 0; /* [retro3dfx TLSFAST] the index is freed: back to TlsGetValue */
     TlsFree(_GlideRoot.tlsIndex);
     threadInit = 0;
   }
