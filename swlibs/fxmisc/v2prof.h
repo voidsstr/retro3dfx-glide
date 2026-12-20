@@ -7,6 +7,10 @@
 **   FX_V2_PROF_SWAPS=1200         optional: write the final profile at that
 **                                 many grBufferSwap calls after the start
 **                                 instead of at the shutdown
+**   FX_V2_PROF_SKIP=170           optional: count nothing until that many
+**                                 grBufferSwap calls after the start; the
+**                                 ticks the gate would have counted before
+**                                 then are reported as skipped=
 **
 ** WHY: .243 is a Pentium 166, and every Glide title there is CPU-bound:
 ** Quake II runs the same frame rate at 640x480 and 800x600. A frame rate
@@ -16,15 +20,24 @@
 ** HOW: at the end of a successful grSstWinOpen (after the splash) the calling
 ** thread - the one that renders - becomes the target. A TIME_CRITICAL thread
 ** suspends it about once a millisecond, reads its EIP and resumes it. A
-** sample counts only within V2PROF_GATE_MS of a grBufferSwap, so level loads
-** and menus stay out. Every grSstWinClose writes a snapshot of the totals so
-** far. The final profile is written at grGlideShutdown, at DLL detach, or at
-** FX_V2_PROF_SWAPS, whichever comes first. It uses the format of our MesaFX
-** ICD's fxprof.c:
+** sample counts only within V2PROF_GATE_MS of a grBufferSwap, so a game that
+** draws nothing while it loads stays out. Every grSstWinClose writes a
+** snapshot of the totals so far. The final profile is written at
+** grGlideShutdown, at DLL detach, or at FX_V2_PROF_SWAPS, whichever comes
+** first. It uses the format of our MesaFX ICD's fxprof.c:
 **     # retrogl fxprof v1 samples=N idle=I dropped=D v16=S swaps=W ms=T ...
 **     <eip> <count> <allocation base> <module path>
 ** so scripts/benchmarks/icdprof.py reads it: --dll for our Glide's symbols,
 ** --exports for any other DLL's export table.
+**
+** A LOAD THAT SWAPS IS NOT KEPT OUT BY THE GATE: Quake II's CL_PrepRefresh
+** calls SCR_UpdateScreen once per model it registers (the map's inline
+** models too), so a level load is a run of swaps with the pak reads between
+** them. In the first VM profile (retro-agent voodoo-cleanroom/voodoo2/results/
+** 20261220-003912_vm-prof1) that put 12.7 % of the samples in kernel32,
+** nearly all on the returns of its ring-0 calls: 1,265 of 1,710 behind the
+** VxDCall for VWIN32 0x002A0010, the Int 21h dispatch file I/O runs through.
+** FX_V2_PROF_SKIP starts counting after the load's swaps.
 **
 ** SAFETY: while the target is suspended, the sampler calls only kernel32
 ** (SuspendThread, GetThreadContext, ResumeThread) and writes a static table.
@@ -39,9 +52,9 @@
 ** other than our flat code selector: USER and GDI thunks on Windows 9x.
 **
 ** Header-only, like v2trace.h and v2shot.h. The pure helpers compile on any
-** host, for retro-agent's tests/native/test_v2prof.c. The Win32 part is
-** compiled in the one file that defines V2PROF_IMPL (gglide.c); the others
-** see only its prototypes.
+** host, for retro-agent's tests/python/test_voodoo2_glide_fixes.py. The
+** Win32 part is compiled in the one file that defines V2PROF_IMPL (gglide.c);
+** the others see only its prototypes.
 */
 #ifndef V2PROF_H
 #define V2PROF_H
@@ -57,6 +70,7 @@ typedef struct {
     unsigned long idle;                /* sampler ticks outside the swap gate */
     unsigned long dropped;             /* no free slot within V2PROF_PROBES */
     unsigned long v16;                 /* the target was in 16-bit code */
+    unsigned long skipped;             /* inside the gate, before FX_V2_PROF_SKIP swaps */
 } v2prof_table;
 
 /* the slot an address starts probing from (the same on a 32- or 64-bit host) */
@@ -92,6 +106,20 @@ v2prof_gate(unsigned long now, unsigned long lastswap, int seen)
     return seen && ((now - lastswap) & 0xffffffffUL) <= V2PROF_GATE_MS;
 }
 
+/* what one sampler tick is: outside the gate (idle), inside it but before
+ * `skip` swaps since the start (skipped), or a sample to take. skip 0 = take
+ * every tick the gate lets through, as before FX_V2_PROF_SKIP existed. */
+#define V2PROF_TICK_IDLE    0
+#define V2PROF_TICK_SAMPLE  1
+#define V2PROF_TICK_SKIPPED 2
+static int __attribute__((unused))
+v2prof_tick(unsigned long now, unsigned long lastswap, int seen,
+            unsigned long swaps, unsigned long skip)
+{
+    if (!v2prof_gate(now, lastswap, seen)) return V2PROF_TICK_IDLE;
+    return swaps < skip ? V2PROF_TICK_SKIPPED : V2PROF_TICK_SAMPLE;
+}
+
 /* "1200" -> 1200; 0 for no number, and the value stops growing at 10^8 */
 static unsigned long __attribute__((unused))
 v2prof_parse_ulong(const char *s)
@@ -117,8 +145,8 @@ void v2prof_close(const char *why);     /* grGlideShutdown, DLL detach: stop and
 #ifdef V2PROF_IMPL
 static v2prof_table v2prof_t;
 static volatile LONG v2prof_run, v2prof_seen;
-static volatile DWORD v2prof_lastswap;
-static DWORD v2prof_swaps, v2prof_stop_at, v2prof_t0;
+static volatile DWORD v2prof_lastswap, v2prof_swaps;   /* both read by the sampler */
+static DWORD v2prof_stop_at, v2prof_skip, v2prof_t0;
 static HANDLE v2prof_target, v2prof_thread;
 static unsigned short v2prof_cs;
 static int v2prof_state;                /* 0 not looked, 1 sampling, 2 off or done */
@@ -133,9 +161,10 @@ v2prof_main(LPVOID unused)
     while (v2prof_run) {
         Sleep(1);
         if (!v2prof_run) break;
-        if (!v2prof_gate(GetTickCount(), v2prof_lastswap, v2prof_seen)) {
-            v2prof_t.idle++;
-            continue;
+        switch (v2prof_tick(GetTickCount(), v2prof_lastswap, v2prof_seen,
+                            v2prof_swaps, v2prof_skip)) {
+        case V2PROF_TICK_IDLE:    v2prof_t.idle++;    continue;
+        case V2PROF_TICK_SKIPPED: v2prof_t.skipped++; continue;
         }
         if (SuspendThread(v2prof_target) == (DWORD)-1)
             break;                          /* the thread is gone */
@@ -164,9 +193,10 @@ v2prof_write(const char *why, int final)
         return;
     }
     len = wsprintfA(line, "# retrogl fxprof v1 samples=%lu idle=%lu dropped=%lu v16=%lu"
-                    " swaps=%lu ms=%lu src=v2prof why=%s%s\r\n",
+                    " swaps=%lu ms=%lu skip=%lu skipped=%lu src=v2prof why=%s%s\r\n",
                     v2prof_t.samples, v2prof_t.idle, v2prof_t.dropped, v2prof_t.v16,
                     (unsigned long)v2prof_swaps, (unsigned long)(GetTickCount() - v2prof_t0),
+                    (unsigned long)v2prof_skip, v2prof_t.skipped,
                     why, final ? "" : " snapshot");
     WriteFile(f, line, (DWORD)len, &w, NULL);
     for (k = 0; k < V2PROF_SLOTS; k++) {
@@ -185,9 +215,9 @@ v2prof_write(const char *why, int final)
         n++;
     }
     CloseHandle(f);
-    V2TRACE("FX_V2_PROF: %s %lu addresses, %lu samples (%lu idle, %lu 16-bit, %lu dropped),"
-            " %lu swaps -> %s", final ? "wrote" : "snapshot", (unsigned long)n,
-            v2prof_t.samples, v2prof_t.idle, v2prof_t.v16, v2prof_t.dropped,
+    V2TRACE("FX_V2_PROF: %s %lu addresses, %lu samples (%lu idle, %lu 16-bit, %lu dropped,"
+            " %lu skipped), %lu swaps -> %s", final ? "wrote" : "snapshot", (unsigned long)n,
+            v2prof_t.samples, v2prof_t.idle, v2prof_t.v16, v2prof_t.dropped, v2prof_t.skipped,
             (unsigned long)v2prof_swaps, v2prof_path);
 }
 
@@ -204,6 +234,8 @@ v2prof_open(void)
         return;
     if (GetEnvironmentVariableA("FX_V2_PROF_SWAPS", buf, sizeof buf))
         v2prof_stop_at = v2prof_parse_ulong(buf);
+    if (GetEnvironmentVariableA("FX_V2_PROF_SKIP", buf, sizeof buf))
+        v2prof_skip = v2prof_parse_ulong(buf);
     if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
                          &v2prof_target, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
                          THREAD_QUERY_INFORMATION, FALSE, 0)) {
@@ -232,6 +264,8 @@ v2prof_open(void)
             (unsigned long)GetCurrentThreadId(), (unsigned)cs, v2prof_path,
             v2prof_stop_at ? "FX_V2_PROF_SWAPS" : "the shutdown");
     if (v2prof_stop_at) V2TRACE("  FX_V2_PROF_SWAPS=%lu", (unsigned long)v2prof_stop_at);
+    if (v2prof_skip) V2TRACE("  FX_V2_PROF_SKIP=%lu: nothing counts before that swap",
+                             (unsigned long)v2prof_skip);
 }
 
 void
