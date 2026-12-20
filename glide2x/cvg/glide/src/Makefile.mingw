@@ -130,8 +130,28 @@ override USE_FIFO = 1
 ifeq ($(USE_X86),1)
 CDEFS += -DGLIDE_DISPATCH_SETUP=1 -DGLIDE_DISPATCH_DOWNLOAD=1
 override USE_FIFO = 1
+ifneq ($(V2_FANSTAT),1)
 CDEFS += -DHAVE_XDRAWTRI_ASM=1
 override USE_DRAWTRI_ASM = 1
+else
+# [retro3dfx voodoo2] V2_FANSTAT=1: a measurement build - grDrawTriangle in C
+# (gdraw.c) counts vertex continuations, the asm procs behind it draw
+CDEFS += -DV2_FANSTAT=1
+endif
+# [retro3dfx voodoo2] V2_TRICONT=1: the asm triangle setup sends a triangle that
+# shares two vertices with the last one as ONE vertex (xdraw2.inc); =2 also
+# when the game swapped those two (the setup unit then draws them unswapped)
+ifeq ($(V2_TRICONT),1)
+CDEFS += -DGLIDE_TRI_CONT=1
+endif
+ifeq ($(V2_TRICONT),2)
+CDEFS += -DGLIDE_TRI_CONT=1 -DGLIDE_TRI_CONT_SWAP=1
+endif
+# =3: as 1, but never when two of the three vertices share a y (the frames are
+# then those of plain asm in 86Box too, whose setup rounds by slot order on a tie)
+ifeq ($(V2_TRICONT),3)
+CDEFS += -DGLIDE_TRI_CONT=1 -DGLIDE_TRI_CONT_NOTIE=1
+endif
 else
 CDEFS += -DGLIDE_USE_C_TRISETUP=1
 endif

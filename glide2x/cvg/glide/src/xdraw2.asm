@@ -67,6 +67,17 @@
 extrn   _GlideRoot
 extrn   _FifoMakeRoom, 12
 
+;; [retro3dfx voodoo2] GLIDE_TRI_CONT=1 (make V2_TRICONT=1): vertex continuation
+%ifndef GLIDE_TRI_CONT
+%define GLIDE_TRI_CONT 0
+%endif
+%ifndef GLIDE_TRI_CONT_SWAP
+%define GLIDE_TRI_CONT_SWAP 0
+%endif
+%ifndef GLIDE_TRI_CONT_NOTIE
+%define GLIDE_TRI_CONT_NOTIE 0
+%endif
+
 %MACRO GR_FIFO_WRITE 3
     mov     [%1 + %2], %3
 %ENDMACRO ; GR_FIFO_WRITE
@@ -93,6 +104,16 @@ segment		SEG_DATA
 %IF GLIDE_PACKED_RGB
     bias0       DD  0
     bias1       DD  0
+%ENDIF
+%IF GLIDE_TRI_CONT
+    ;; the setup unit's three vertex slots (xdraw2.inc). v2tc_gc: the gc whose
+    ;; setup unit holds what the records say, 0 = nothing known; the C side
+    ;; clears it whenever anything else may have changed the slots (fxglide.h).
+    global v2tc_gc
+    v2tc_gc     DD  0
+    v2tc_s      DD  v2tc_rec, v2tc_rec + 64, v2tc_rec + 128	; slot -> record
+    ALIGN 32
+    v2tc_rec    TIMES 48 DD 0		; 3 records x 16 words (the largest vertex is 14)
 %ENDIF
 
 segment		SEG_CONST

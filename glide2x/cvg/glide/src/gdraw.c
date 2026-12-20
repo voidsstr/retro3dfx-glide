@@ -121,6 +121,9 @@
 */
 GR_ENTRY(grDrawPoint, void, (const GrVertex *p))
 {
+#if V2_FANSTAT
+  v2fs_lost();
+#endif
 #define FN_NAME "grDrawPoint"
   FxU32 x, y;
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 90);
@@ -310,6 +313,9 @@ GR_ENTRY(grDrawPoint, void, (const GrVertex *p))
 
 GR_ENTRY(grDrawLine, void, (const GrVertex *a, const GrVertex *b))
 {
+#if V2_FANSTAT
+  v2fs_lost();
+#endif
 #define FN_NAME "grDrawLine"
   int i, j;
 
@@ -646,6 +652,154 @@ all_done:                       /* come here on degenerate lines */
 #undef FN_NAME
 } /* grDrawLine */
 
+#if V2_FANSTAT
+/* [retro3dfx voodoo2] V2_FANSTAT - a MEASUREMENT build, never shipped
+ * (build-v2.sh: V2_FANSTAT=1 into a V2_OUT of its own). It counts how many of
+ * the triangles drawn through grDrawTriangle could have been sent as ONE new
+ * vertex continuing the triangle the setup unit already holds, not three.
+ *
+ * The setup unit keeps the last triangle's three vertices (s0 s1 s2). A packet
+ * 3 draw command makes (s1 s2 n) in strip mode and (s0 s2 n) in fan mode, so
+ * a triangle that shares two vertices with one of those pairs - by VALUE, the
+ * words that would be sent - needs only its third. Culled triangles send
+ * nothing and change nothing; a data-list change, a line or a point starts
+ * over. The pointer columns ask the same question by vertex address alone:
+ * "ptrlie" counts the triangles where the addresses say "same vertex" and the
+ * values differ, i.e. how wrong a pointer-only check would be.
+ * One line goes to FX_V2_TRACE at grSstWinClose and grGlideShutdown. */
+#include "v2trace.h"
+#define V2FS_MAXK 24
+static struct {
+  unsigned long calls, drawn, full, fan, strip, lost, dlchange;
+  unsigned long ptrsame, ptrdiff, ptrlie;
+  unsigned long words_now, words_cont;
+  unsigned long vsize[32];
+  unsigned long pat[12];      /* keep*6 + new*2 + order: which argument was new, pair order */
+} v2fs;
+static FxU32 v2fs_s[3][V2FS_MAXK];
+static const void *v2fs_p[3];
+static int v2fs_n, v2fs_nk, v2fs_off[V2FS_MAXK];
+static int v2fs_dl[kMaxVertexParam];
+static FxU32 v2fs_mask;
+
+static int
+v2fs_eq(const FxU32 *x, const FxU32 *y)
+{
+  int i;
+  for (i = 0; i < v2fs_nk; i++) if (x[i] != y[i]) return 0;
+  return 1;
+}
+
+void
+v2fs_lost(void)
+{
+  if (v2fs_n) v2fs.lost++;
+  v2fs_n = 0;
+}
+
+void
+v2fs_report(const char *why)
+{
+  char vs[200];
+  int i, n = 0;
+  for (i = 0; i < 32; i++)
+    if (v2fs.vsize[i] && n < (int)sizeof vs - 24) n += wsprintfA(vs + n, " %d:%lu", i, v2fs.vsize[i]);
+  vs[n] = 0;
+  V2TRACE("V2FANSTAT %s pattern fan/strip x new a,b,c x order: fan %lu %lu %lu %lu %lu %lu strip %lu %lu %lu %lu %lu %lu",
+          why, v2fs.pat[0], v2fs.pat[1], v2fs.pat[2], v2fs.pat[3], v2fs.pat[4], v2fs.pat[5],
+          v2fs.pat[6], v2fs.pat[7], v2fs.pat[8], v2fs.pat[9], v2fs.pat[10], v2fs.pat[11]);
+  V2TRACE("V2FANSTAT %s calls=%lu drawn=%lu full=%lu fan=%lu strip=%lu lost=%lu dlchange=%lu "
+          "words_now=%lu words_cont=%lu saved_permille=%lu ptrsame=%lu ptrdiff=%lu ptrlie=%lu vsize%s",
+          why, v2fs.calls, v2fs.drawn, v2fs.full, v2fs.fan, v2fs.strip, v2fs.lost, v2fs.dlchange,
+          v2fs.words_now, v2fs.words_cont,
+          v2fs.words_now ? (unsigned long)(((double)(v2fs.words_now - v2fs.words_cont) * 1000.0) / v2fs.words_now) : 0UL,
+          v2fs.ptrsame, v2fs.ptrdiff, v2fs.ptrlie, vs);
+}
+
+static void
+v2fs_note(GrGC *gc, const GrVertex *a, const GrVertex *b, const GrVertex *c, FxI32 drawn)
+{
+  FxU32 k[3][V2FS_MAXK];
+  const void *pv[3];
+  int i, j, n, vs;
+
+  v2fs.calls++;
+  if (!drawn) return;
+  v2fs.drawn++;
+  if (gc->cmdTransportInfo.paramMask != v2fs_mask ||
+      memcmp(gc->tsuDataList, v2fs_dl, sizeof v2fs_dl) != 0) {
+    memcpy(v2fs_dl, gc->tsuDataList, sizeof v2fs_dl);
+    v2fs_mask = gc->cmdTransportInfo.paramMask;
+    n = 0;
+    v2fs_off[n++] = GR_VERTEX_X_OFFSET << 2;
+    v2fs_off[n++] = GR_VERTEX_Y_OFFSET << 2;
+    for (i = 0; i < kMaxVertexParam && gc->tsuDataList[i] && n < V2FS_MAXK - 2; i++) {
+      v2fs_off[n++] = gc->tsuDataList[i];
+      if (gc->tsuDataList[i] == (GR_VERTEX_R_OFFSET << 2)) {   /* packed colour: one entry for r g b */
+        v2fs_off[n++] = GR_VERTEX_G_OFFSET << 2;
+        v2fs_off[n++] = GR_VERTEX_B_OFFSET << 2;
+      }
+    }
+    v2fs_nk = n;
+    if (v2fs_n) v2fs.dlchange++;
+    v2fs_n = 0;
+  }
+  vs = (int)(_GlideRoot.curVertexSize >> 2);
+  if (vs >= 0 && vs < 32) v2fs.vsize[vs]++;
+  pv[0] = a; pv[1] = b; pv[2] = c;
+  for (i = 0; i < 3; i++)
+    for (j = 0; j < v2fs_nk; j++)
+      k[i][j] = *(const FxU32 *)((const char *)pv[i] + v2fs_off[j]);
+  v2fs.words_now += 1 + 3 * vs;
+
+  if (v2fs_n == 3) {
+    for (i = 0; i < 3; i++) {            /* the new vertex may be any of the three */
+      const int x = (i + 1) % 3, y = (i + 2) % 3;
+      int keep = -1, order = 0;          /* the stored slot the continuation keeps beside s2 */
+      if (v2fs_eq(k[x], v2fs_s[0]) && v2fs_eq(k[y], v2fs_s[2])) keep = 0;          /* fan */
+      else if (v2fs_eq(k[y], v2fs_s[0]) && v2fs_eq(k[x], v2fs_s[2])) keep = 0, order = 1;
+      else if (v2fs_eq(k[x], v2fs_s[1]) && v2fs_eq(k[y], v2fs_s[2])) keep = 1;     /* strip */
+      else if (v2fs_eq(k[y], v2fs_s[1]) && v2fs_eq(k[x], v2fs_s[2])) keep = 1, order = 1;
+      if (keep < 0) continue;
+      v2fs.pat[keep * 6 + i * 2 + order]++;
+      if ((pv[x] == v2fs_p[keep] && pv[y] == v2fs_p[2]) || (pv[y] == v2fs_p[keep] && pv[x] == v2fs_p[2]))
+        v2fs.ptrsame++;
+      else
+        v2fs.ptrdiff++;
+      if (keep == 0) {
+        v2fs.fan++;
+      } else {
+        v2fs.strip++;
+        memcpy(v2fs_s[0], v2fs_s[1], sizeof v2fs_s[0]);
+        v2fs_p[0] = v2fs_p[1];
+      }
+      memcpy(v2fs_s[1], v2fs_s[2], sizeof v2fs_s[1]);
+      v2fs_p[1] = v2fs_p[2];
+      memcpy(v2fs_s[2], k[i], sizeof v2fs_s[2]);
+      v2fs_p[2] = pv[i];
+      v2fs.words_cont += 1 + vs;
+      return;
+    }
+    /* no continuation by value: would addresses alone have claimed one? */
+    for (i = 0; i < 3; i++) {
+      const int x = (i + 1) % 3, y = (i + 2) % 3;
+      if ((pv[x] == v2fs_p[0] && pv[y] == v2fs_p[2]) || (pv[y] == v2fs_p[0] && pv[x] == v2fs_p[2]) ||
+          (pv[x] == v2fs_p[1] && pv[y] == v2fs_p[2]) || (pv[y] == v2fs_p[1] && pv[x] == v2fs_p[2])) {
+        v2fs.ptrlie++;
+        break;
+      }
+    }
+  }
+  v2fs.full++;
+  for (i = 0; i < 3; i++) {
+    memcpy(v2fs_s[i], k[i], sizeof v2fs_s[i]);
+    v2fs_p[i] = pv[i];
+  }
+  v2fs.words_cont += 1 + 3 * vs;
+  v2fs_n = 3;
+}
+#endif /* V2_FANSTAT */
+
 /*---------------------------------------------------------------------------
  ** grDrawTriangle
  */
@@ -656,7 +810,13 @@ __declspec(naked)
 GR_ENTRY(grDrawTriangle, void, (const GrVertex *a, const GrVertex *b, const GrVertex *c))
 {
 #define FN_NAME grDrawTriangle
-#if defined(GLIDE_USE_C_TRISETUP) || defined(__WATCOMC__) || defined(GLIDE_DEBUG)
+#if V2_FANSTAT
+  {
+    GR_DCL_GC;
+    const FxI32 drawn = TRISETUP(a, b, c);   /* the shipped asm proc: 0 culled, 1 drawn */
+    v2fs_note(gc, a, b, c, drawn);
+  }
+#elif defined(GLIDE_USE_C_TRISETUP) || defined(__WATCOMC__) || defined(GLIDE_DEBUG)
   GR_BEGIN_NOFIFOCHECK("grDrawTriangle",92);
   GDBG_INFO_MORE(gc->myLevel,"(0x%x,0x%x,0x%x)\n",a,b,c);
   GR_CHECK_F(myName, !a || !b || !c, "NULL pointer passed");

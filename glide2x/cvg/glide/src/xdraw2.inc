@@ -1029,6 +1029,144 @@
 
 	ALIGN 32
 .__triBegin:
+%IF GLIDE_TRI_CONT
+    ;; [retro3dfx voodoo2] vertex continuation. The setup unit keeps the last
+    ;; triangle's three vertices (slots s0 s1 s2); a one-vertex packet 3 with a
+    ;; draw command makes (s0 s2 c) in fan mode or (s1 s2 c) in strip mode.
+    ;; When a and b ARE two of those vertices - by value, every word the setup
+    ;; unit was sent, never by address: 3dfx's MiniGL reuses one small vertex
+    ;; array - send only c. v2tc_rec holds a copy of what each slot was sent.
+    mov     eax, [v2tc_gc]		; whose triangle the records describe, 0 = none
+    mov     edx, [esp + _va$]		; a
+    cmp     eax, gc
+    jne     .__tcFull
+    ;; Only the two patterns that hand the setup unit the game's own vertex
+    ;; order are taken by default: fan (a b c) = (s0 s2 c) and strip (a b c) =
+    ;; (s1 s2 c). GLIDE_TRI_CONT_SWAP adds the two that swap a and b: the setup
+    ;; unit would then draw (b a c), and which vertex it takes as its reference
+    ;; when two share a y is its own business.
+    mov     edi, [v2tc_s + 0]
+    mov     eax, [edx + x]		; a.x picks the candidates
+  %IF GLIDE_TRI_CONT_SWAP
+    mov     ebx, [v2tc_s + 8]
+  %ENDIF
+    cmp     eax, [edi]
+    je      .__tcA0			; a.x == s0.x: fan, if b == s2
+.__tcNotA0:
+  %IF GLIDE_TRI_CONT_SWAP
+    cmp     eax, [ebx]
+    je      .__tcA2			; a.x == s2.x: strip if b == s1, fan if b == s0
+.__tcNotA2:
+  %ENDIF
+    mov     edi, [v2tc_s + 4]
+    cmp     eax, [edi]
+    jne     .__tcFull			; a.x is in no slot
+    call    .__tcCmpVtx			; a == s1 ?
+    jne     .__tcFull
+    mov     edx, [esp + _vb$]
+    mov     edi, [v2tc_s + 8]
+    call    .__tcCmpVtx			; b == s2 ?
+    je      .__tcStrip
+    jmp     .__tcFull
+.__tcA0:
+    call    .__tcCmpVtx			; a == s0 ?
+    jne     .__tcA0no
+    mov     edx, [esp + _vb$]
+    mov     edi, [v2tc_s + 8]
+    call    .__tcCmpVtx			; b == s2 ?
+    je      .__tcFan
+.__tcA0no:
+    mov     edx, [esp + _va$]
+  %IF GLIDE_TRI_CONT_SWAP
+    mov     ebx, [v2tc_s + 8]
+  %ENDIF
+    mov     eax, [edx + x]
+    jmp     .__tcNotA0
+  %IF GLIDE_TRI_CONT_SWAP
+.__tcA2:
+    mov     edi, ebx
+    call    .__tcCmpVtx			; a == s2 ?
+    jne     .__tcA2no
+    mov     edx, [esp + _vb$]
+    mov     edi, [v2tc_s + 4]
+    call    .__tcCmpVtx			; b == s1 ?
+    je      .__tcStrip
+    mov     edx, [esp + _vb$]
+    mov     edi, [v2tc_s + 0]
+    call    .__tcCmpVtx			; b == s0 ?
+    je      .__tcFan
+.__tcA2no:
+    mov     edx, [esp + _va$]
+    mov     eax, [edx + x]
+    jmp     .__tcNotA2
+  %ENDIF ; GLIDE_TRI_CONT_SWAP
+
+.__tcFan:				; (s0 s2 c): s1's record takes c
+  %IF GLIDE_TRI_CONT_NOTIE
+    ;; GLIDE_TRI_CONT_NOTIE (make V2_TRICONT=3): no continuation when two of a b c
+    ;; share a y. 86Box replaces the oldest slot instead of shifting, so its setup
+    ;; gets a continued triangle's vertices in another order, and its y sort keeps
+    ;; that order on a tie: there, and only there, it rounds differently (1 LSB,
+    ;; voodoo2 README). With this guard the frames are those of a whole triangle.
+    mov     eax, [esp + _va$]
+    mov     ebx, [esp + _vb$]
+    mov     ecx, [esp + _vc$]
+    mov     eax, [eax + y]
+    mov     ebx, [ebx + y]
+    mov     ecx, [ecx + y]
+    cmp     eax, ebx
+    je      .__tcFull
+    cmp     eax, ecx
+    je      .__tcFull
+    cmp     ebx, ecx
+    je      .__tcFull
+  %ENDIF
+    mov     eax, [v2tc_s + 4]
+    mov     ebx, [v2tc_s + 8]
+    mov     [v2tc_s + 8], eax
+    mov     [v2tc_s + 4], ebx
+    mov     edx, 400050h		; fan (sMode bit 0 = header bit 22), DDDDDD, 1 vertex
+    jmp     .__tcSend
+.__tcStrip:				; (s1 s2 c): s0's record takes c
+  %IF GLIDE_TRI_CONT_NOTIE
+    ;; GLIDE_TRI_CONT_NOTIE (make V2_TRICONT=3): no continuation when two of a b c
+    ;; share a y. 86Box replaces the oldest slot instead of shifting, so its setup
+    ;; gets a continued triangle's vertices in another order, and its y sort keeps
+    ;; that order on a tie: there, and only there, it rounds differently (1 LSB,
+    ;; voodoo2 README). With this guard the frames are those of a whole triangle.
+    mov     eax, [esp + _va$]
+    mov     ebx, [esp + _vb$]
+    mov     ecx, [esp + _vc$]
+    mov     eax, [eax + y]
+    mov     ebx, [ebx + y]
+    mov     ecx, [ecx + y]
+    cmp     eax, ebx
+    je      .__tcFull
+    cmp     eax, ecx
+    je      .__tcFull
+    cmp     ebx, ecx
+    je      .__tcFull
+  %ENDIF
+    mov     eax, [v2tc_s + 0]
+    mov     ebx, [v2tc_s + 4]
+    mov     edi, [v2tc_s + 8]
+    mov     [v2tc_s + 8], eax
+    mov     [v2tc_s + 0], ebx
+    mov     [v2tc_s + 4], edi
+    mov     edx, 50h			; strip, DDDDDD, 1 vertex
+.__tcSend:
+    mov     eax, [gc + triPacketHdr]	; this triangle's header: parameters, culling
+    mov     fifo, [gc + fifoPtr]
+    and     eax, 0FFBFFC07h		; clear command [5:3], vertex count [9:6], fan bit 22
+    mov     vOffset, 12			; one vertex: c
+    or      eax, edx
+    GR_FIFO_WRITE fifo, 0, eax
+    add     fifo, 4
+    jmp     .__vertexStart
+
+.__tcFull:
+    mov     [v2tc_gc], gc		; the records below are this gc's from here on
+%ENDIF ; GLIDE_TRI_CONT
     mov     fifo, [gc + fifoPtr]	; Fetch Fifo Ptr
     mov	    vOffset, 4			; Starting vertex
 
@@ -1119,6 +1257,33 @@
     add	    fifo, 4
 %ENDIF ; GLIDE_PACK_RGB
 
+%IF GLIDE_TRI_CONT
+    ;; this vertex's record - the slot it lands in: vOffset 4 8 12 = s0 s1 s2
+    mov     esi, [v2tc_s - 4 + vOffset]	; (esi is free until .__nextVertex reloads gc)
+    mov     eax, [vertex + x]
+    mov     edi, [vertex + y]		; packCol is in the fifo already
+    mov     [esi + 0], eax
+    mov     [esi + 4], edi
+  %IF GLIDE_PACK_RGB
+    mov     eax, [vertex + r]
+    mov     edi, [vertex + g]
+    mov     [esi + 8], eax
+    mov     [esi + 12], edi
+    mov     eax, [vertex + b]
+    %IF GLIDE_PACK_ALPHA
+    mov     edi, [vertex + a]
+    mov     [esi + 16], eax
+    mov     [esi + 20], edi
+    add     esi, 24
+    %ELSE
+    mov     [esi + 16], eax
+    add     esi, 20
+    %ENDIF
+  %ELSE
+    add     esi, 8
+  %ENDIF
+%ENDIF ; GLIDE_TRI_CONT
+
 .__doParams:
     mov	    eax, [dlp]				; Get first offset from the data list
     add	    dlp, 4				; dlp++
@@ -1137,6 +1302,10 @@
 
     mov     eax, [dlp]		        	; offset = *(dlp + 1)
     add     dlp, 4				; dlp++
+%IF GLIDE_TRI_CONT
+    mov     [esi], tempVal			; the record keeps what the setup unit got
+    add     esi, 4
+%ENDIF
     
     cmp     eax, 0				; Are we done?
     GR_FIFO_WRITE fifo, -4, tempVal		; *fifoPtr = data
@@ -1181,6 +1350,61 @@
         
     pop     esi
     ret
+
+%IF GLIDE_TRI_CONT
+    ;; [retro3dfx voodoo2] does vertex edx hold, word for word, what record edi
+    ;; says its slot was sent?  ZF=1 yes.  esi = gc (its dataList).
+    ;; Clobbers eax ebx ecx edi.
+	ALIGN 16
+.__tcCmpVtx:
+    mov     eax, [edx + x]
+    mov     ebx, [edx + y]
+    cmp     eax, [edi + 0]
+    jne     .__tcCmpOut
+    cmp     ebx, [edi + 4]
+    jne     .__tcCmpOut
+  %IF GLIDE_PACK_RGB
+    mov     eax, [edx + r]
+    mov     ebx, [edx + g]
+    cmp     eax, [edi + 8]
+    jne     .__tcCmpOut
+    cmp     ebx, [edi + 12]
+    jne     .__tcCmpOut
+    mov     eax, [edx + b]
+    %IF GLIDE_PACK_ALPHA
+    mov     ebx, [edx + a]
+    cmp     eax, [edi + 16]
+    jne     .__tcCmpOut
+    cmp     ebx, [edi + 20]
+    jne     .__tcCmpOut
+    lea     ecx, [esi + tsuDataList + 8]	; past the packed R and A entries
+    add     edi, 24
+    %ELSE
+    cmp     eax, [edi + 16]
+    jne     .__tcCmpOut
+    lea     ecx, [esi + tsuDataList + 4]	; past the packed R entry
+    add     edi, 20
+    %ENDIF
+  %ELSE
+    lea     ecx, [esi + tsuDataList]
+    add     edi, 8
+  %ENDIF
+    mov     eax, [ecx]
+    test    eax, eax
+    jz      .__tcCmpOut			; no parameters: equal (ZF=1)
+.__tcCmpLoop:
+    mov     ebx, [eax + edx]
+    add     ecx, 4
+    cmp     ebx, [edi]
+    jne     .__tcCmpOut
+    mov     eax, [ecx]
+    add     edi, 4
+    test    eax, eax
+    jnz     .__tcCmpLoop			; ZF=1 when the list ends: equal
+.__tcCmpOut:
+    RET				; a plain near return: xos.inc's `ret` macro is the
+				; proc's own (RET 12), which would eat the caller's args
+%ENDIF ; GLIDE_TRI_CONT
 ;;--------------------------------------------------------------------------
 ;; end original code
 ;;--------------------------------------------------------------------------

@@ -527,6 +527,11 @@ struct _GrState_s
  */
 
 typedef FxI32 (FX_CALL* GrTriSetupProc)(const void*, const void*, const void*);
+#if V2_FANSTAT
+/* [retro3dfx voodoo2] measurement build only - gdraw.c */
+void v2fs_lost(void);
+void v2fs_report(const char *why);
+#endif
 typedef GrTriSetupProc GrTriSetupProcVector[2];
 #if GLIDE_PACKED_RGB
 typedef GrTriSetupProcVector GrTriSetupProcArchVector[3];
@@ -1591,6 +1596,19 @@ enum {
 };
 #endif /* GLIDE_HW_TRI_SETUP */
 
+#if GLIDE_TRI_CONT
+/* [retro3dfx voodoo2] xdraw2.asm: the gc whose setup unit holds the triangle
+ * the asm's vertex records describe, 0 = nothing known. Anything that may
+ * change the setup unit's vertex slots or what a vertex is sent as - every
+ * other packet-3 sender (TRI_*_BEGIN below), a data-list rebuild, a window
+ * open/close, forgets it (a board switch needs nothing: the asm
+ * only continues a triangle of the gc it is drawing for), and the next triangle goes whole. */
+extern FxU32 v2tc_gc;
+#define V2TC_FORGET() (v2tc_gc = 0)
+#else
+#define V2TC_FORGET() ((void)0)
+#endif
+
 #if USE_PACKET_FIFO
 
 /* CVG has a problem when using the chipfield to address multiple
@@ -1922,6 +1940,7 @@ do { \
                            (__cmd) |                                     /* command [5:3] */ \
                            SSTCP_PKT3);                                  /* type [2:0] */ \
   TRI_ASSERT_DECL(__nVertex, __vertexSize, packetVal); \
+  V2TC_FORGET(); \
   SET(*tPackPtr++, packetVal)
 
 #define TRI_STRIP_BEGIN(__setupMode, __nVertex, __vertexSize, __cmd) \
@@ -1932,12 +1951,14 @@ do { \
                            (__cmd) |                                     /* command [5:3] */ \
                            gc->cmdTransportInfo.cullStripHdr); \
   TRI_ASSERT_DECL(__nVertex, __vertexSize, packetVal); \
+  V2TC_FORGET(); \
   SET(*tPackPtr++, packetVal)
 
 #define TRI_BEGIN() \
 { \
   FxU32* tPackPtr = gc->cmdTransportInfo.fifoPtr; \
   TRI_ASSERT_DECL(3, _GlideRoot.curVertexSize, gc->cmdTransportInfo.triPacketHdr); \
+  V2TC_FORGET(); \
   SET(*tPackPtr++, gc->cmdTransportInfo.triPacketHdr)
 
 #if GDBG_INFO_ON

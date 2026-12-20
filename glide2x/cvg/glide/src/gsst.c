@@ -1590,6 +1590,7 @@ __errSliExit:
 #endif
 
   _GlideRoot.windowsInit = FXTRUE; /* to avoid race with grSstControl() */
+  V2TC_FORGET();   /* [retro3dfx voodoo2] a reset in the open, the splash: start clean */
   v2prof_open();   /* [retro3dfx voodoo2] FX_V2_PROF: the splash is over; sample this thread */
 
 BAILOUT:
@@ -1634,7 +1635,11 @@ GR_ENTRY(grSstWinClose, void, (void))
   GR_BEGIN_NOFIFOCHECK("grSstWinClose", 80);
   GDBG_INFO_MORE(gc->myLevel,"()\n");
   V2TRACE("grSstWinClose (open %d)", gc ? (int)gc->open : -1);
+  V2TC_FORGET();
   v2prof_snapshot("close");   /* [retro3dfx voodoo2] FX_V2_PROF: the totals so far */
+#if V2_FANSTAT
+  v2fs_report("close");
+#endif
 
   if ((gc != NULL) && gc->open) {
 #if GLIDE_INIT_HAL

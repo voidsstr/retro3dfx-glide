@@ -454,6 +454,7 @@ GR_ENTRY(grBufferClear, void, (GrColor_t color, GrAlpha_t alpha, FxU16 depth))
 {
 #define FN_NAME "grBufferClear"
   GR_BEGIN_NOFIFOCHECK("grBufferClear", 86);
+  V2TC_FORGET();   /* [retro3dfx voodoo2] never continue a triangle across a clear */
   GDBG_INFO_MORE(gc->myLevel, "(0x%x,0x%x,0x%x)\n", color, alpha, depth);
 
   {
@@ -779,6 +780,7 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
 
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 88);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",swapInterval);
+  V2TC_FORGET();   /* [retro3dfx voodoo2] ... or across a swap */
   V2SHOT_ON_SWAP(gc);   /* [retro3dfx voodoo2] FX_V2_SHOT: the finished frame */
   v2prof_swap();        /* [retro3dfx voodoo2] FX_V2_PROF: a frame, so samples count */
 
@@ -1733,7 +1735,11 @@ GR_ENTRY(grFogTable, void, (const GrFog_t fogtable[]))
 GR_ENTRY(grGlideShutdown, void, (void))
 {
   V2TRACE("grGlideShutdown (initialized %d)", (int)_GlideRoot.initialized);
+  V2TC_FORGET();
   v2prof_close("shutdown");   /* [retro3dfx voodoo2] FX_V2_PROF: the final profile */
+#if V2_FANSTAT
+  v2fs_report("shutdown");
+#endif
   _GlideRoot.windowsInit = FXFALSE;
 
   if (!_GlideRoot.initialized) return;  /* never made it thru startup */
@@ -2285,6 +2291,7 @@ GR_DDFUNC(_grRebuildDataList, void, (void))
   FxU32 i;
   SstRegs *tmu0;
   SstRegs *tmu1;
+  V2TC_FORGET();   /* [retro3dfx voodoo2] a vertex is sent as something else now */
 
 #if GLIDE_PACKED_RGB
   FxBool packedRGB = FXFALSE;
