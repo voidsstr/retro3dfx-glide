@@ -2048,6 +2048,11 @@ GR_DIENTRY(grTexDownloadMipMap, void,
                  tmu, startAddress, evenOdd, info);
   GR_CHECK_F(FN_NAME, formatMult == 0, "invalid texture format");
 
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TEX_MIPMAP]++;      /* [retro3dfx STATS] */
+#endif
+
 #if GLIDE_CHECK_COMPATABILITY && GLIDE_DEBUG
   {
     GR_DCL_GC;
@@ -2150,6 +2155,11 @@ GR_DIENTRY(grTexDownloadTablePartial, void,
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 89);
   GDBG_INFO_MORE(gc->myLevel, "(%d, 0x%X, %d, %d)\n",type,data,start,end);
 
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TEX_TABLE_PART]++;  /* [retro3dfx STATS] */
+#endif
+
   GR_CHECK_F(myName, type > GR_TEXTABLE_PALETTE_6666_EXT, "invalid table specified");
   GR_CHECK_F(myName, !data, "invalid data pointer");
 
@@ -2185,6 +2195,11 @@ GR_DIENTRY(grTexDownloadMipMapLevel, void,
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x, %d,%d,%d, %d,%d 0x%x)\n",
                   tmu,startAddress,thisLod,largeLod,aspectRatio,
                   format,evenOdd,data);
+
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TEX_LEVEL]++;       /* [retro3dfx STATS] */
+#endif
   /*
   ** note for glide3 lod translation:
   ** we are calling gr* routine so the lod data should remain the same 
@@ -2233,6 +2248,11 @@ GR_EXT_ENTRY(grTexDownloadTablePartialExt, void,
 #define FN_NAME "grTexDownloadTablePartialExt"
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 89);
   GDBG_INFO_MORE(gc->myLevel, "(%d, %d, 0x%X, %d, %d)\n",tmu, type,data,start,end);
+
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TEX_TABLE_PEXT]++;  /* [retro3dfx STATS] */
+#endif
 
   GR_CHECK_F(myName, type > GR_TEXTABLE_PALETTE, "invalid table specified");
   GR_CHECK_F(myName, !data, "invalid data pointer");

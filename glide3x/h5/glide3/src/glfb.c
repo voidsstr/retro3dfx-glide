@@ -1958,6 +1958,11 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t _type, GrBuffer_t buffer,
   GR_BEGIN_NOFIFOCHECK_RET("grLfbLock", 82);
   GDBG_INFO_MORE(gc->myLevel,"(%d,%d,0x%x)\n", _type, buffer, info);
   
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_LFB_LOCKS]++;       /* [retro3dfx STATS] */
+#endif
+
   GR_CHECK_COMPATABILITY(FN_NAME, !info,
                          "Null info structure passed.");
   /* there is only one revision extant */

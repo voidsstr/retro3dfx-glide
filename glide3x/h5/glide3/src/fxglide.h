@@ -3392,4 +3392,25 @@ grTexDownloadMipMapLevelPartialRowExt(GrChipID_t        tmu,
                                       int               min_s,
                                       int               max_s);
 
+/* [retro3dfx STATS] FX_GLIDE_STATS=<file>: per-session statistics, one JSON
+ * line per fullscreen session (gstats.h, gstats.c). Every hook site is
+ * `#if GLIDE_STATS ... if (GR_STATS_GC(gc))` (grDrawTriangle's: `if
+ * (GR_STATS_ON())`): one test of _grStatsOn, hinted not-taken, which is
+ * nonzero only while a session is being counted; only then is gc compared
+ * with the counted GC, so another GC's work is never added to the session. */
+#include "gstats.h"
+#if GLIDE_STATS
+extern FxU32        _grStatsOn;
+extern GrGC        *_grStatsGC;
+extern GrStatsState _grStats;
+#define GR_STATS_ON()     __builtin_expect(_grStatsOn != 0, 0)
+#define GR_STATS_GC(__gc) (GR_STATS_ON() && (__gc) == _grStatsGC)
+#define GRST_TSC()        (_grStats.tscOk ? grst_rdtsc() : (grst_u64) 0)
+void _grStatsOpen(GrGC *gc);
+void _grStatsClose(GrGC *gc, const char *end);
+void _grStatsDetach(int processExit);
+void _grStatsDrawTriangle(GrGC *gc, const void *a, const void *b, const void *c);
+void _grStatsSwapEnd(GrGC *gc, unsigned long spins);
+#endif /* GLIDE_STATS */
+
 #endif /* __FXGLIDE_H__ */

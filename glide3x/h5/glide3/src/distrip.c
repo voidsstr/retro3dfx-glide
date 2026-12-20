@@ -403,6 +403,14 @@ GR_DIENTRY(grDrawVertexArray, void , (FxU32 mode, FxU32 Count, void *pointers) )
   }
 #endif
 
+#if GLIDE_STATS
+  /* [retro3dfx STATS] what the switch below hands on, by path (one test) */
+  if (GR_STATS_GC(gc))
+    grst_vertex_array(&_grStats, mode, (long) (FxI32) Count, gc->state.vData.vSize,
+                      (gc->state.grEnableArgs.primitive_smooth_mode &
+                       GR_AA_ORDERED_TRIANGLES_MASK) != 0);
+#endif
+
   switch (mode) {
   case GR_POINTS:
     if (gc->state.grEnableArgs.primitive_smooth_mode & GR_AA_ORDERED_POINTS_MASK)
@@ -501,6 +509,13 @@ GR_DIENTRY(grDrawVertexArrayContiguous, void , (FxU32 mode, FxU32 Count, void *p
 #endif
 
   gc->state.vData.vStride = stride >> 2;
+#if GLIDE_STATS
+  /* [retro3dfx STATS] what the switch below hands on, by path (one test) */
+  if (GR_STATS_GC(gc))
+    grst_vertex_array(&_grStats, mode, (long) (FxI32) Count, gc->state.vData.vSize,
+                      (gc->state.grEnableArgs.primitive_smooth_mode &
+                       GR_AA_ORDERED_TRIANGLES_MASK) != 0);
+#endif
   switch (mode) {
   case GR_POINTS:
     if (gc->state.grEnableArgs.primitive_smooth_mode & GR_AA_ORDERED_POINTS_MASK)

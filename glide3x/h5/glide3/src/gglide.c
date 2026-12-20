@@ -2760,6 +2760,16 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
    * into SLI) left this spinning forever in exclusive fullscreen. */
   {
     FxU32 swapSpins = 0;
+#if GLIDE_STATS
+    /* [retro3dfx STATS] the frame ends here: time the swap-pending throttle
+     * (the entry rdtsc goes to _grStats only when counting this GC) */
+    int stOn = 0;
+
+    if (GR_STATS_GC(gc)) {
+      stOn = 1;
+      _grStats.swapT0 = GRST_TSC();
+    }
+#endif
     while(_grBufferNumPending() > _GlideRoot.environment.swapPendingCount) {
       if (++swapSpins > 4000000UL) {
         FxI32 k;
@@ -2770,6 +2780,10 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
         break;
       }
     }
+#if GLIDE_STATS
+    if (stOn)
+      _grStatsSwapEnd(gc, swapSpins);   /* the wait, the frame, the steady run */
+#endif
   }
   
 #ifndef HAL_CSIM

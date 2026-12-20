@@ -346,6 +346,10 @@ GR_DDFUNC(_grTexDownloadNccTableExt,
 
   gc->stats.palDownloads++;
   gc->stats.palBytes += (end-start+1)<<2;
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    grst_table(&_grStats, (long) (end - start + 1) << 2);   /* [retro3dfx STATS] */
+#endif
 
   /*if (gc->tmu_state[tmu].ncc_table[which] != table)*/ {
     SstRegs* texHW;
@@ -444,6 +448,10 @@ GR_DDFUNC(_grTexDownloadPaletteExt,
 
   gc->stats.palDownloads++;
   gc->stats.palBytes += ((end - start + 1) << 2);
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    grst_table(&_grStats, (long) (end - start + 1) << 2);   /* [retro3dfx STATS] */
+#endif
 
   /* We divide the writes into 3 chunks trying to group things into
    * complete 8 word grouped packets to fit the nccTable palette
@@ -657,6 +665,10 @@ GR_EXT_ENTRY(grTexDownloadTableExt,
 {
   GR_BEGIN_NOFIFOCHECK("grTexDownloadTableExt",89);
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x)\n",type,data);
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TEX_TABLE_EXT]++;   /* [retro3dfx STATS] */
+#endif
   GR_CHECK_F(myName, type > GR_TEXTABLE_PALETTE_6666_EXT, "invalid table specified");
   GR_CHECK_F(myName, !data, "invalid data pointer");
 
@@ -701,6 +713,10 @@ GR_DDFUNC(_grTexDownloadNccTable,
 
   gc->stats.palDownloads++;
   gc->stats.palBytes += (end-start+1)<<2;
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    grst_table(&_grStats, (long) (end - start + 1) << 2);   /* [retro3dfx STATS] */
+#endif
 
   /*if (gc->tmu_state[tmu].ncc_table[which] != table)*/ {
     SstRegs* texHW;
@@ -799,6 +815,10 @@ GR_DDFUNC(_grTexDownloadPalette,
 
   gc->stats.palDownloads++;
   gc->stats.palBytes += ((end - start + 1) << 2);
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    grst_table(&_grStats, (long) (end - start + 1) << 2);   /* [retro3dfx STATS] */
+#endif
 
   /* We divide the writes into 3 chunks trying to group things into
    * complete 8 word grouped packets to fit the nccTable palette
@@ -1012,6 +1032,10 @@ GR_ENTRY(grTexDownloadTable,
 {
   GR_BEGIN_NOFIFOCHECK("grTexDownloadTable",89);
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x)\n",type,data);
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TEX_TABLE]++;       /* [retro3dfx STATS] */
+#endif
   GR_CHECK_F(myName, type > GR_TEXTABLE_PALETTE_6666_EXT, "invalid table specified");
   GR_CHECK_F(myName, !data, "invalid data pointer");
 
@@ -1077,6 +1101,14 @@ _grTexDownloadMipMapLevelPartialTiled(GrChipID_t tmu,
 {
 #define FN_NAME "_grTexDownloadMipMapLevelPartialTiled"
   GR_BEGIN_NOFIFOCHECK_RET(FN_NAME"\n", 89);
+
+#if GLIDE_STATS
+  /* [retro3dfx STATS] a texel download whose bytes are not counted */
+  if (GR_STATS_GC(gc)) {
+    _grStats.c[GRST_TEX_TILED]++;
+    grst_texels(&_grStats, 0);
+  }
+#endif
 
   GR_CHECK_TMU(FN_NAME, tmu);
   GR_ASSERT(gc->tmuMemInfo[tmu].texTiled);
@@ -1367,6 +1399,10 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
 {
 #define FN_NAME "grTexDownloadMipMapLevelPartial"
   GR_BEGIN_NOFIFOCHECK_RET(FN_NAME, 89);
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TEX_PARTIAL]++;     /* [retro3dfx STATS] */
+#endif
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x, %d,%d,%d, %d,%d 0x%x, %d,%d)\n",
                  tmu, startAddress,
                  thisLod, largeLod, aspectRatio,
@@ -1640,6 +1676,10 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
         if (widthSel > 4) widthSel = 4;
 
         gc->stats.texBytes += max_s * (max_t - t + 1) * 4;
+#if GLIDE_STATS
+        if (GR_STATS_GC(gc))              /* [retro3dfx STATS] */
+          grst_texels(&_grStats, (long) max_s * (long) (max_t - t + 1) * 4);
+#endif
 
         (*((*gc->archDispatchProcs.texDownloadProcs)[formatSel][widthSel]))
           (gc, baseAddress, max_s, t, max_t, data);
@@ -1686,6 +1726,10 @@ GR_EXT_ENTRY(grTexDownloadMipMapLevelPartialRowExt,
   int max_t = t;
 
   GR_BEGIN_NOFIFOCHECK_RET(FN_NAME, 89);
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TEX_ROWEXT]++;      /* [retro3dfx STATS] */
+#endif
 
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x, %d,%d,%d, %d,%d 0x%x, %d, %d,%d)\n",
                  tmu, startAddress,
@@ -1999,6 +2043,11 @@ GR_EXT_ENTRY(grTexDownloadMipMapLevelPartialRowExt,
          * of its level (our ICD's sub-rectangle rows: Quake II's lightmaps),
          * and the FxU32 counter - FX_GLIDE_OSD's TEX line - ran backwards */
         gc->stats.texBytes += max_s * (max_t - t + 1) * 4;
+#if GLIDE_STATS
+        /* [retro3dfx STATS] the same dword count (PARTIALROW-TEXBYTES) */
+        if (GR_STATS_GC(gc))
+          grst_texels(&_grStats, (long) max_s * (long) (max_t - t + 1) * 4);
+#endif
 
         (*((*gc->archDispatchProcs.texDownloadProcs)[formatSel][widthSel]))
           (gc, baseAddress, max_s, t, max_t, data);

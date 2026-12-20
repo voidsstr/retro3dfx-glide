@@ -2387,6 +2387,15 @@ _grValidateState()
 
 #endif
 
+#if GLIDE_STATS
+  /* [retro3dfx STATS] validate_state and the size of its main state packet
+   * (one test; nothing returns between the context check and here) */
+  if (GR_STATS_GC(gc)) {
+    _grStats.c[GRST_VALIDATE]++;
+    _grStats.c[GRST_VALIDATE_REGS] += reg_cnt;
+  }
+#endif
+
   if (reg_cnt) {
 #if USE_PACKET_FIFO
     REG_GROUP_BEGIN(BROADCAST_ID, fbzColorPath, reg_cnt, mask);

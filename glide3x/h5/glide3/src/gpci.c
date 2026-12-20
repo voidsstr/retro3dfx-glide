@@ -2043,6 +2043,14 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   switch( ul_reason_for_call ) {
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
+#if GLIDE_STATS
+    /* [retro3dfx STATS] a session the app never closed is written here,
+     * before grGlideShutdown's grSstWinClose touches the hardware.
+     * lpReserved set: the process is exiting (other threads already gone) -
+     * the line goes out through WriteFile on the handle opened at the
+     * session's start, and a failure creates no new file. */
+    _grStatsDetach(lpReserved != NULL);
+#endif
     grGlideShutdown();
 #ifdef GLIDE_INIT_HWC
     hwcUnmapMemory();

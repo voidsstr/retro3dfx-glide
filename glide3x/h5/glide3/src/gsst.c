@@ -1583,6 +1583,14 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
 
     GR_CHECK_F(FN_NAME, !gc, "no SST selected as current (gc==NULL)");
 
+#if GLIDE_STATS
+    /* [retro3dfx STATS] an open of a GC whose session is still counted (the
+     * lost-context recovery path) ends that session here, while its FIFO
+     * write pointer is still the one the session marked - the open re-inits
+     * it to fifoStart */
+    _grStatsClose(gc, "reopen");
+#endif
+
     /* [retro3dfx AA-TRACE] level-2 syncs from here to "winopen: done" only
      * (_grTraceSync); a failed open leaves it for grSstWinClose/the next open */
     trSyncInOpen = 1;
@@ -3155,6 +3163,13 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     }
 
     if (_grOsdMode) _grOsdOpen(gc); /* [retro3dfx OSD] */
+#if GLIDE_STATS
+    /* [retro3dfx STATS] FX_GLIDE_STATS: the session starts here, once the
+     * open has succeeded - its clears and splash are not counted. Reads the
+     * environment once per process; unset, it returns at once. */
+    _grStatsOpen(gc);
+#endif
+
     GR_END();
   }
   
@@ -3207,6 +3222,13 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
   if (!gc)
     return FXFALSE;
   if (hwcAafOn) _grAafClose(gc); /* [retro3dfx AAF] */
+
+#if GLIDE_STATS
+  /* [retro3dfx STATS] the session ends before the close's own flush and
+   * idle wait; gc is only compared here, never dereferenced unless it is the
+   * one being counted */
+  _grStatsClose(gc, "close");
+#endif
 
   /* NB: The gc that is being closed is the passed gc not the
    * currently selected gc. This must be setup before the
@@ -3516,6 +3538,12 @@ _grSstStatus(void)
 
   GR_BEGIN_NOFIFOCHECK_RET(FN_NAME"()\n", 83);
 
+#if GLIDE_STATS
+  /* [retro3dfx STATS] status_reads (each call reads every chip's register) */
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_STATUS]++;
+#endif
+
   status = GR_GET(hw->status);
 
 #ifdef FX_GLIDE_NAPALM
@@ -3635,6 +3663,16 @@ GR_ENTRY(grFinish, void, (void))
        * SST_BUSY stuck this spun forever - on the grSstWinClose path that
        * hangs the app at exit and the desktop is never restored. */
       FxU32 busyPolls = 0;
+#if GLIDE_STATS
+      /* [retro3dfx STATS] idle_wait: grFinish, and grLfbLock/Unlock's (the
+       * entry rdtsc goes to _grStats only when counting this GC) */
+      int stOn = 0;
+
+      if (GR_STATS_GC(gc)) {
+        stOn = 1;
+        _grStats.idleT0 = GRST_TSC();
+      }
+#endif
       do {
         if(_grSstStatus() & SST_BUSY) {
           i = 0; /* Reset counter */
@@ -3643,6 +3681,10 @@ GR_ENTRY(grFinish, void, (void))
         } else
           i++;
       } while(i < 3);
+#if GLIDE_STATS
+      if (stOn)
+        grst_idle_wait(&_grStats, GRST_TSC() - _grStats.idleT0, busyPolls);
+#endif
     }
 /*
     while (_grSstStatus() & SST_BUSY) ;

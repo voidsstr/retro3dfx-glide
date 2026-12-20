@@ -441,6 +441,11 @@ GR_ENTRY(grAADrawTriangle,
   GDBG_INFO_MORE(gc->myLevel,"(0x%x,0x%x,0x%x,%d,%d,%d)\n",
                  a,b,c,ab_antialias,bc_antialias,ca_antialias);
 
+#if GLIDE_STATS
+  if (GR_STATS_GC(gc))
+    _grStats.c[GRST_TRI_AA]++;          /* [retro3dfx STATS] */
+#endif
+
   GR_FLUSH_STATE();
 
   fbzModeOld = gc->state.shadow.fbzMode;
@@ -458,10 +463,20 @@ GR_ENTRY(grAADrawTriangle,
     dyBC = FARRAY(b, 4) - FARRAY(c, 4);
     
     j.f = dxAB * dyBC - dxBC * dyAB;
-    if ((j.i & 0x7FFFFFFF) == 0) 
+    if ((j.i & 0x7FFFFFFF) == 0) {
+#if GLIDE_STATS
+      if (GR_STATS_GC(gc))
+        _grStats.c[GRST_CULL_ZERO]++;   /* [retro3dfx STATS] */
+#endif
       return;
-    if ((gc->state.cull_mode != GR_CULL_DISABLE) && (((FxI32)(j.i ^ (gc->state.cull_mode << 31UL))) >= 0))
+    }
+    if ((gc->state.cull_mode != GR_CULL_DISABLE) && (((FxI32)(j.i ^ (gc->state.cull_mode << 31UL))) >= 0)) {
+#if GLIDE_STATS
+      if (GR_STATS_GC(gc))
+        _grStats.c[GRST_CULL_BACK]++;   /* [retro3dfx STATS] */
+#endif
       return;
+    }
   }
 #if __POWERPC__
         {
