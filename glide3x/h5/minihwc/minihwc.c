@@ -6434,6 +6434,27 @@ void hwcWriteConfigRegister(hwcBoardInfo *bInfo, FxU32 chipNumber, FxU32 offset,
 #endif
 }
 
+/* [retro3dfx ENV-ONCE] FX_GLIDE_A0_READ_ABORT, read ONCE. 3dfx's code asked
+ * GETENV for it on every SLI read toggle below - four times per LFB read
+ * lock + unlock on a board in SLI - and GETENV is hwcGetenv: getenv, then a
+ * registry open, query and close under HKCU and again under HKLM. Serious Sam
+ * TSE reads depth back for its lens flares, and on the V5 6000 (4 chips)
+ * spent 4.9 % of its demo frame in those registry calls (stack profile,
+ * 2026-12-20: retro-agent voodoo-cleanroom/vcr-kmd/evidence/perf_1220/stkprof).
+ * Read on first use, as hwcTraceCfgOn reads FX_GLIDE_TRACE_CFG. Nothing sets
+ * it at run time (the ICD's run-time defaults are FX_GLIDE_SWAPINTERVAL,
+ * SST_SWAP_EN_WAIT_ON_VIDSYNC and FX_GLIDE_SWAPPENDINGCOUNT), so a process
+ * sees the value it started with, as before. */
+static int hwcSliReadAbortState = -1;
+
+static FxBool
+hwcSliReadAbort(void)
+{
+  if (hwcSliReadAbortState < 0)
+    hwcSliReadAbortState = (GETENV("FX_GLIDE_A0_READ_ABORT") != NULL) ? 1 : 0;
+  return hwcSliReadAbortState ? FXTRUE : FXFALSE;
+}
+
 /* These are not */                        
 /* [retro3dfx AA-TRACE] Both toggles do NOTHING unless FX_GLIDE_A0_READ_ABORT
  * is set (read through hwcGetenv: process environment, then the glide
@@ -6445,7 +6466,7 @@ void hwcSLIReadEnable(hwcBoardInfo *bInfo)
   FxU32 cfgSliLfbCtrl;
   FxU32 cfgAALfbCtrl;
   FxU32 chipNumber;
-  const char *readAbort = GETENV("FX_GLIDE_A0_READ_ABORT");
+  const FxBool readAbort = hwcSliReadAbort();
 
   hwcTrace("sli read enable: FX_GLIDE_A0_READ_ABORT set / nwaySli",
            readAbort ? 1 : 0, bInfo->h3nwaySli);
@@ -6481,7 +6502,7 @@ void hwcSLIReadDisable(hwcBoardInfo *bInfo)
   FxU32 cfgSliLfbCtrl;
   FxU32 cfgAALfbCtrl;
   FxU32 chipNumber;
-  const char *readAbort = GETENV("FX_GLIDE_A0_READ_ABORT");
+  const FxBool readAbort = hwcSliReadAbort();
   
   hwcTrace("sli read disable: FX_GLIDE_A0_READ_ABORT set / nwaySli",
            readAbort ? 1 : 0, bInfo->h3nwaySli);
