@@ -315,6 +315,7 @@
 
 #include "fxglide.h"
 #include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
+#include "v2prof.h"   /* [retro3dfx voodoo2] FX_V2_PROF sampling profiler */
 #include "fxsplash.h"
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
@@ -1546,6 +1547,7 @@ __errSliExit:
 #endif
 
   _GlideRoot.windowsInit = FXTRUE; /* to avoid race with grSstControl() */
+  v2prof_open();   /* [retro3dfx voodoo2] FX_V2_PROF: the splash is over; sample this thread */
 
 BAILOUT:
    GR_RETURN(rv);
@@ -1594,6 +1596,7 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
   GR_BEGIN_NOFIFOCHECK("grSstWinClose", 80);
   GDBG_INFO_MORE(gc->myLevel,"()\n");
   V2TRACE("grSstWinClose (open %d)", gc ? (int)gc->open : -1);
+  v2prof_snapshot("close");   /* [retro3dfx voodoo2] FX_V2_PROF: the totals so far */
   V2TRACE("  COMMAND_TRANSPORT %s: InfoExt2 %lu call(s), MakeRoomExt2 %lu call(s)",
           _grCmdTransportOn() ? "offered" : "withdrawn",
           (unsigned long)_grCtInfoCalls, (unsigned long)_grCtRoomCalls);

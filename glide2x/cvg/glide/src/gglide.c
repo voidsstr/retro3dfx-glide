@@ -171,6 +171,8 @@
 #include "fxglide.h"
 #include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 #include "v2shot.h"   /* [retro3dfx voodoo2] FX_V2_SHOT frame capture */
+#define V2PROF_IMPL   /* [retro3dfx voodoo2] FX_V2_PROF lives in this file */
+#include "v2prof.h"   /* [retro3dfx voodoo2] FX_V2_PROF sampling profiler */
 
 #if defined(_WIN32) || defined(__WIN32__)
 static int
@@ -778,6 +780,7 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 88);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",swapInterval);
   V2SHOT_ON_SWAP(gc);   /* [retro3dfx voodoo2] FX_V2_SHOT: the finished frame */
+  v2prof_swap();        /* [retro3dfx voodoo2] FX_V2_PROF: a frame, so samples count */
 
 #if (GLIDE_PLATFORM & GLIDE_HW_CVG)
   if (gc->hwDep.cvgDep.singleBufferP) return;
@@ -1730,6 +1733,7 @@ GR_ENTRY(grFogTable, void, (const GrFog_t fogtable[]))
 GR_ENTRY(grGlideShutdown, void, (void))
 {
   V2TRACE("grGlideShutdown (initialized %d)", (int)_GlideRoot.initialized);
+  v2prof_close("shutdown");   /* [retro3dfx voodoo2] FX_V2_PROF: the final profile */
   _GlideRoot.windowsInit = FXFALSE;
 
   if (!_GlideRoot.initialized) return;  /* never made it thru startup */
