@@ -455,6 +455,11 @@ GR_DIENTRY(grDrawVertexArray, void , (FxU32 mode, FxU32 Count, void *pointers) )
       else
         _grAAVpDrawTriangles(GR_VTX_PTR_ARRAY, GR_TRIANGLES, Count, pointers);
     else {
+#if GLIDE_TRILIST /* [retro3dfx TRILIST] */
+      if (_grTriList && (gc->state.grCoordinateSpaceArgs.coordinate_space_mode == GR_WINDOW_COORDS))
+        _grDrawTriangleList(GR_VTX_PTR_ARRAY, Count, pointers, 0);
+      else
+#endif /* GLIDE_TRILIST */
       while ((int)Count >= 3) {
         grDrawTriangle(*(float **)pointers, *((float **)pointers+1), *((float **)pointers+2));
         pointers = (float *)pointers + 3;
@@ -550,6 +555,11 @@ GR_DIENTRY(grDrawVertexArrayContiguous, void , (FxU32 mode, FxU32 Count, void *p
         _grAAVpDrawTriangles(GR_VTX_PTR, GR_TRIANGLES, Count, pointers);
     else {
       void *b_ptr, *c_ptr;
+#if GLIDE_TRILIST /* [retro3dfx TRILIST] */
+      if (_grTriList && (gc->state.grCoordinateSpaceArgs.coordinate_space_mode == GR_WINDOW_COORDS))
+        _grDrawTriangleList(GR_VTX_PTR, Count, pointers, stride);
+      else
+#endif /* GLIDE_TRILIST */
       while ((int)Count >= 3) {
         b_ptr = (void *)((unsigned long)pointers + stride);
         c_ptr = (void *)((unsigned long)b_ptr + stride);

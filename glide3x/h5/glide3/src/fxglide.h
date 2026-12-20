@@ -2971,6 +2971,16 @@ void _grOsdEnv(void); /* [retro3dfx OSD] */
 void _grOsdOpen(GrGC *gc); /* [retro3dfx OSD] */
 void _grOsdClose(GrGC *gc); /* [retro3dfx OSD] */
 void _grOsdSwap(void); /* [retro3dfx OSD] */
+/* [retro3dfx TRILIST] FX_GLIDE_TRILIST: a GR_TRIANGLES list goes to the chip five triangles */
+/* [retro3dfx TRILIST] to a packet (gxdraw.c _grDrawTriangleList). C triangle setup with */
+/* [retro3dfx TRILIST] packet-3 setup only: the asm build keeps 3dfx's grDrawTriangle loop. */
+#if GLIDE_USE_C_TRISETUP && GLIDE_HW_TRI_SETUP && GLIDE_PACKET3_TRI_SETUP && !defined(FAST_C_CLIP) /* [retro3dfx TRILIST] */
+#define GLIDE_TRILIST 1 /* [retro3dfx TRILIST] */
+extern FxU32 _grTriList; /* [retro3dfx TRILIST] 1 unless FX_GLIDE_TRILIST=0 */
+void FX_CSTYLE _grDrawTriangleList(FxU32 mode, FxU32 count, void *pointers, FxU32 stride); /* [retro3dfx TRILIST] */
+#else /* [retro3dfx TRILIST] */
+#define GLIDE_TRILIST 0 /* [retro3dfx TRILIST] */
+#endif /* [retro3dfx TRILIST] */
 #if GLIDE_USE_C_TRISETUP /* [retro3dfx OSD] the asm setup counts every triangle already */
 #define GR_OSD_TRI(__gc) do { if (_grOsdTriCount) (__gc)->stats.trisProcessed++; } while (0) /* [retro3dfx OSD] */
 #else /* [retro3dfx OSD] */
