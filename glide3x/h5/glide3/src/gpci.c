@@ -1368,6 +1368,9 @@ retroLogCpuPath(void)
 #if GLIDE_TRILIST /* [retro3dfx TRILIST] */
 FxU32 _grTriList = 1; /* FX_GLIDE_TRILIST=0 sends a GR_TRIANGLES list one grDrawTriangle at a time */
 #endif /* GLIDE_TRILIST */
+#if GLIDE_COPYPLAN /* [retro3dfx COPYPLAN] */
+FxU32 _grCopyPlan = 1; /* FX_GLIDE_COPYPLAN=0: 3dfx's per-float tsuDataList loops (h5copyplan.h) */
+#endif /* GLIDE_COPYPLAN */
 
 void
 _GlideInitEnvironment(void)
@@ -1530,6 +1533,9 @@ _GlideInitEnvironment(void)
   }
   GDBG_INFO(80,"           triList: %d\n",_grTriList);
 #endif /* GLIDE_TRILIST */
+#if GLIDE_COPYPLAN /* [retro3dfx COPYPLAN] read here once; _grRebuildDataList builds the plan from it */
+  _grCopyPlan = h5cpEnvOn(GETENV("FX_GLIDE_COPYPLAN"));
+#endif /* GLIDE_COPYPLAN */
 #ifdef GLIDE_SPLASH
   _GlideRoot.environment.noSplash          = GETENV("FX_GLIDE_NO_SPLASH") != NULL;
 #else

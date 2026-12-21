@@ -6252,6 +6252,9 @@ GR_DDFUNC(_grRebuildDataList, void, (void))
 
   /* Packet size: 3 * vertex size */
   gc->curTriSize = (gc->curVertexSize << 1) + gc->curVertexSize;
+#if GLIDE_COPYPLAN /* [retro3dfx COPYPLAN] the copy plan is rebuilt with the list it copies */
+  h5cpBuild(&gc->copyPlan, gc->tsuDataList, _grCopyPlan);
+#endif /* GLIDE_COPYPLAN */
 
   /* Shift the parameter mask to just write into the packet header. */
   GDBG_INFO(191, "CVG ParamMask: 0x%X\n", gc->cmdTransportInfo.paramMask);

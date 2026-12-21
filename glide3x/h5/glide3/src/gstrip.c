@@ -205,6 +205,20 @@ _grDrawVertexList(FxU32 pktype, FxU32 type, FxI32 mode, FxI32 count, void *point
       ** to the memory at every loop. In a for loop, vNum data are kept in a register.
       ** After the loop complete, the vNum data are written back to memory.
       */
+#if GLIDE_COPYPLAN /* [retro3dfx COPYPLAN] the vcount vertices from the plan; H5CP_KIND_NONE runs 3dfx's loop */
+      if (gc->copyPlan.kind != H5CP_KIND_NONE) {
+        const void *vl[15];
+        for (k = 0; k < vcount; k++) {
+          float *vPtr = pointers;
+          if (mode)
+            vPtr = *(float **)vPtr;
+          pointers = (float *)pointers + stride;
+          vl[k] = vPtr;
+        }
+        tPackPtr = (FxU32 *)h5cpList(&gc->copyPlan, (h5cpWord *)tPackPtr, vl, (unsigned int)vcount);
+        GR_INC_SIZE(vcount * vSize);
+      } else
+#endif /* GLIDE_COPYPLAN */
       for (k = 0; k < vcount; k++) {
         FxI32 i;
         FxU32 dataElem;

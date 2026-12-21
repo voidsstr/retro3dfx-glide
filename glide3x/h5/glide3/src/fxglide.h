@@ -1502,6 +1502,19 @@ extern void FX_CALL _grTexDownload_SSE2_128(struct GrGC_s* gc,
                                             void* texData);
 #endif
 
+#if GLIDE_USE_C_TRISETUP && GLIDE_HW_TRI_SETUP && GLIDE_PACKET3_TRI_SETUP && !defined(FAST_C_CLIP) && !defined(GDBG_INFO_ON) /* [retro3dfx COPYPLAN] */
+/* [retro3dfx COPYPLAN] FX_GLIDE_COPYPLAN (default 1): the C triangle setup copies each vertex's */
+/* [retro3dfx COPYPLAN] tsuDataList words with a plan built when the list is (h5copyplan.h, */
+/* [retro3dfx COPYPLAN] gglide.c _grRebuildDataList) instead of walking the list per float. "0" keeps */
+/* [retro3dfx COPYPLAN] 3dfx's loops. C packet-3 setup only; the asm build and a DEBUG=1 build (its */
+/* [retro3dfx COPYPLAN] TRI_ASSERT counts every TRI_SETF) keep 3dfx's loops and this GC layout. */
+#define GLIDE_COPYPLAN 1 /* [retro3dfx COPYPLAN] */
+#include "h5copyplan.h" /* [retro3dfx COPYPLAN] */
+extern FxU32 _grCopyPlan; /* [retro3dfx COPYPLAN] 1 unless FX_GLIDE_COPYPLAN=0, read once (gpci.c) */
+#else /* [retro3dfx COPYPLAN] */
+#define GLIDE_COPYPLAN 0 /* [retro3dfx COPYPLAN] */
+#endif /* GLIDE_COPYPLAN */
+
 typedef struct GrGC_s
 {
   struct {
@@ -2000,6 +2013,9 @@ typedef struct GrGC_s
       plugProc;
   } pluginInfo;
 #endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
+#if GLIDE_COPYPLAN /* [retro3dfx COPYPLAN] last, so no other GC field moves */
+  h5CopyPlan copyPlan; /* [retro3dfx COPYPLAN] tsuDataList as a copy plan, rebuilt with it */
+#endif /* GLIDE_COPYPLAN */
 } GrGC;
 
 

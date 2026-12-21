@@ -383,6 +383,11 @@ _grDrawTriangleList(FxU32 mode, FxU32 count, void *pointers, FxU32 stride)
       if (gc->contextP) {
         FxU32 *tPackPtr = gc->cmdTransportInfo.fifoPtr;
         SET_FIFO(*tPackPtr++, hdr | (nv << SSTCP_PKT3_NUMVERTEX_SHIFT));
+#if GLIDE_COPYPLAN /* [retro3dfx COPYPLAN] the nv vertices from the plan; H5CP_KIND_NONE runs 3dfx's loop */
+        if (gc->copyPlan.kind != H5CP_KIND_NONE)
+          tPackPtr = (FxU32 *)h5cpList(&gc->copyPlan, (h5cpWord *)tPackPtr, v, nv);
+        else
+#endif /* GLIDE_COPYPLAN */
         for (k = 0; k < nv; k++) {
           const FxU32 *vp = (const FxU32 *)v[k];
           FxU32 dataElem = 0, i = gc->tsuDataList[0];
@@ -511,6 +516,16 @@ internal_trisetup(const char* FN_NAME,
     GR_SET_EXPECTED_SIZE(gc->curTriSize, 1);
     TRI_STRIP_BEGIN(kSetupStrip, 3, gc->curVertexSize, SSTCP_PKT3_BDDBDD);
     {
+#if GLIDE_COPYPLAN /* [retro3dfx COPYPLAN] a, b, c from the plan; H5CP_KIND_NONE runs 3dfx's loops below */
+      if (gc->copyPlan.kind != H5CP_KIND_NONE) {
+        const void *abc[3];
+        abc[0] = a;
+        abc[1] = b;
+        abc[2] = c;
+        tPackPtr = (FxU32 *)h5cpList(&gc->copyPlan, (h5cpWord *)tPackPtr, abc, 3);
+        GR_INC_SIZE(gc->curTriSize);
+      } else {
+#endif /* GLIDE_COPYPLAN */
       TRI_SETF(FARRAY(a, 0));
       TRI_SETF(FARRAY(a, sizeof(float)));
       dataElem = 0;
@@ -540,6 +555,9 @@ internal_trisetup(const char* FN_NAME,
         dataElem++;
         i = gc->tsuDataList[dataElem];
       }
+#if GLIDE_COPYPLAN /* [retro3dfx COPYPLAN] */
+      }
+#endif /* GLIDE_COPYPLAN */
       TRI_END;
       GR_CHECK_SIZE();
     }
