@@ -1365,6 +1365,10 @@ retroLogCpuPath(void)
 } /* retroLogCpuPath */
 #endif
 
+#if GLIDE_TRILIST /* [retro3dfx TRILIST] */
+FxU32 _grTriList = 1; /* FX_GLIDE_TRILIST=0 sends a GR_TRIANGLES list one grDrawTriangle at a time */
+#endif /* GLIDE_TRILIST */
+
 void
 _GlideInitEnvironment(void)
 {
@@ -1519,6 +1523,13 @@ _GlideInitEnvironment(void)
 #endif
   _GlideRoot.environment.triBoundsCheck    = GETENV("FX_GLIDE_BOUNDS_CHECK") != NULL;
   GDBG_INFO(80,"    triBoundsCheck: %d\n",_GlideRoot.environment.triBoundsCheck);
+#if GLIDE_TRILIST /* [retro3dfx TRILIST] */
+  {
+    const char *trilist = GETENV("FX_GLIDE_TRILIST");
+    _grTriList = !(trilist && (trilist[0] == '0') && (trilist[1] == '\0'));
+  }
+  GDBG_INFO(80,"           triList: %d\n",_grTriList);
+#endif /* GLIDE_TRILIST */
 #ifdef GLIDE_SPLASH
   _GlideRoot.environment.noSplash          = GETENV("FX_GLIDE_NO_SPLASH") != NULL;
 #else

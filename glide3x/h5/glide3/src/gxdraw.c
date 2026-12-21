@@ -265,6 +265,148 @@ _grTriCull(const void* a, const void* b, const void* c)
 #undef FN_NAME
 }
 
+#if GLIDE_TRILIST
+/* [retro3dfx TRILIST] _grTriCull's test for a GR_TRIANGLES list (_grDrawTriangleList), without
+ * its per-call GC lookup: 0 = zero area, -1 = culled by the cull mode, 1 = draw. The arithmetic
+ * is _grTriCull's, line for line, so the two decide alike for the same three vertices (the same
+ * expression in the same translation unit, built with the same flags); retro-agent
+ * tests/python/test_h5_glide_trilist.py keeps the two texts equal. _grTriCull itself is 3dfx's,
+ * untouched, so the one-triangle-a-call path compiles to the instructions it always had. The
+ * vertex indexing (the x offset applied twice) is 3dfx's own; with x at offset 0, as every
+ * vertex layout here has it, it does not matter. */
+static __inline FxI32
+_grTriCullTest(const GrGC* gc, const void* a, const void* b, const void* c)
+{
+  {
+    const FxI32 
+      xindex = (gc->state.vData.vertexInfo.offset >> 2),
+      yindex = xindex + 1;
+    const float 
+      *fa = (const float*)a + xindex,
+      *fb = (const float*)b + xindex,
+      *fc = (const float*)c + xindex;
+    const float 
+      dxAB = fa[xindex] - fb[xindex],
+      dxBC = fb[xindex] - fc[xindex], 
+      dyAB = fa[yindex] - fb[yindex],
+      dyBC = fb[yindex] - fc[yindex],
+      area = dxAB * dyBC - dxBC * dyAB;
+  
+    {
+      union { float f; FxI32 i; } j;
+      const FxU32 culltest = (gc->state.cull_mode << 31UL);
+      j.f = area;
+    
+      /* Zero-area triangles are BAD!! */
+      if ((j.i & 0x7FFFFFFF) == 0) {
+        return 0;
+      }
+    
+      /* Backface culling, use sign bit as test */
+      if ((gc->state.cull_mode != GR_CULL_DISABLE) && (((FxI32)(j.i ^ culltest)) >= 0)) {
+        return -1;
+      }
+    }
+
+    return 1;
+  }
+}
+#endif /* GLIDE_TRILIST */
+
+#if GLIDE_TRILIST
+/* [retro3dfx TRILIST] FX_GLIDE_TRILIST (default 1): a GR_TRIANGLES list from
+ * grDrawVertexArray / grDrawVertexArrayContiguous, in window coordinates and
+ * without AA, goes to the chip five triangles to a packet.
+ *
+ * 3dfx's own code sends such a list one grDrawTriangle at a time. Each call
+ * looks the GC up in thread-local storage (TlsGetValue on Windows), dispatches
+ * through the triangle setup proc, checks the state and the FIFO room, and
+ * writes a 3-vertex packet. On the V5 6000 that per-triangle work was about a
+ * sixth of an RtCW frame (2026-12-19 profile, 1024x768x16).
+ *
+ * Here each triangle gets the same cull test (_grTriCullTest: _grTriCull's
+ * arithmetic). The survivors are written exactly as the C triangle setup
+ * (internal_trisetup) writes them: x, y, then gc->tsuDataList, in their
+ * order. Up to five go into one packet. The header is the setup's own,
+ * TRI_STRIP_BEGIN(kSetupStrip, 3, ..., SSTCP_PKT3_BDDBDD) - cullStripHdr,
+ * whose chip cull bit stays as the setup sends it - with the vertex count
+ * raised from 3 to the number sent; 3dfx's own _grDrawTriangles_Default
+ * (gdraw.c, the AA path's drawTrianglesProc) sends BDDBDD packets of up to
+ * 15 vertices under the same header. BDDBDD begins a new strip at every
+ * third vertex, so the chip sets up and culls each triangle as if it came
+ * alone. The chip gets the same triangles with the same data in the same
+ * order, with fewer packet headers between them. */
+void FX_CSTYLE
+_grDrawTriangleList(FxU32 mode, FxU32 count, void *pointers, FxU32 stride)
+{
+#define FN_NAME "_grDrawTriangleList"
+  GR_BEGIN_NOFIFOCHECK(FN_NAME, 90);
+  GDBG_INFO_MORE(gc->myLevel, "(%d, %d, 0x%x, %d)\n", mode, count, pointers, stride);
+
+  GR_FLUSH_STATE();
+  {
+    const FxBool cullP = (gc->state.cull_mode != GR_CULL_DISABLE);
+    const FxU32 vSize = gc->curVertexSize;
+    /* TRI_STRIP_BEGIN's packetVal without its vertex count (fxcmd.h) */
+    const FxU32 hdr = ((kSetupStrip << SSTCP_PKT3_SMODE_SHIFT) |
+                       SSTCP_PKT3_BDDBDD |
+                       gc->cmdTransportInfo.cullStripHdr);
+    const FxU8 *p = (const FxU8 *)pointers;
+    const void *v[15];
+
+    while (count >= 3) {
+      FxU32 nv = 0, k;
+
+      while ((count >= 3) && (nv < 15)) {
+        const void *a, *b, *c;
+        if (mode == GR_VTX_PTR_ARRAY) {
+          a = ((void * const *)p)[0];
+          b = ((void * const *)p)[1];
+          c = ((void * const *)p)[2];
+          p += 3 * sizeof(void *);
+        } else {
+          a = p;
+          b = p + stride;
+          c = p + 2 * stride;
+          p += 3 * stride;
+        }
+        count -= 3;
+        GR_OSD_TRI(gc);
+        if (cullP && (_grTriCullTest(gc, a, b, c) <= 0)) continue;
+        v[nv++] = a;
+        v[nv++] = b;
+        v[nv++] = c;
+      }
+      if (nv == 0) break;
+
+      GR_SET_EXPECTED_SIZE(nv * vSize, 1);
+      if (gc->contextP) {
+        FxU32 *tPackPtr = gc->cmdTransportInfo.fifoPtr;
+        SET_FIFO(*tPackPtr++, hdr | (nv << SSTCP_PKT3_NUMVERTEX_SHIFT));
+        for (k = 0; k < nv; k++) {
+          const FxU32 *vp = (const FxU32 *)v[k];
+          FxU32 dataElem = 0, i = gc->tsuDataList[0];
+          SET_FIFO(*tPackPtr++, vp[0]);
+          SET_FIFO(*tPackPtr++, vp[1]);
+          while (i != GR_DLIST_END) {
+            SET_FIFO(*tPackPtr++, *(const FxU32 *)((const FxU8 *)vp + i));
+            i = gc->tsuDataList[++dataElem];
+          }
+        }
+        GR_INC_SIZE(nv * vSize);
+        gc->cmdTransportInfo.fifoRoom -= ((unsigned long)tPackPtr - (unsigned long)gc->cmdTransportInfo.fifoPtr);
+        gc->cmdTransportInfo.fifoPtr = tPackPtr;
+        FIFO_ASSERT();
+      }
+      GR_CHECK_SIZE();
+    }
+  }
+
+  GR_END();
+#undef FN_NAME
+} /* _grDrawTriangleList */
+#endif /* GLIDE_TRILIST */
+
 static FxI32 
 internal_trisetup(const char* FN_NAME, 
                   const FxBool cullP, const FxBool validStateP,
