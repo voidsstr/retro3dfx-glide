@@ -913,9 +913,18 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
                           (((src_buffer == GR_BUFFER_BACKBUFFER) && (gc->hwDep.cvgDep.backBuf == 2)) ||
                            ((src_buffer == GR_BUFFER_FRONTBUFFER) && (gc->hwDep.cvgDep.frontBuf == 2))));
 
-    if (swapP && (gc->grAuxBuf > 0)) sst1InitAllocBuffers(gc->base_ptr, 
-                                                          gc->grColBuf, 
-                                                          0);
+    if (swapP && (gc->grAuxBuf > 0)) {
+      /* [retro3dfx voodoo2] Finish the frame BEFORE the allocation changes. fbiInit5 is
+       * written straight to the chip, not through the command FIFO, so whatever was still
+       * queued - the end of the frame: the weapon, Quake II's damage blend, the HUD - was
+       * drawn as 3 colour buffers and no depth buffer, and its depth writes landed in colour
+       * memory: diagonal magenta bands every third frame of a triple-buffered MiniGL (1.45,
+       * 1.48, SiN's) whenever the third buffer was read (.243, 2026-12-21; 3dfx's 3.02.02
+       * draws those frames clean). grLfbLock idles as well, but only after this write. */
+      P6FENCE;
+      grSstIdle();
+      sst1InitAllocBuffers(gc->base_ptr, gc->grColBuf, 0);
+    }
 #endif /* (GLIDE_PLATFORM & GLIDE_HW_CVG) */
   
     info.size = sizeof(info);

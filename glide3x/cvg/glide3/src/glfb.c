@@ -1016,6 +1016,18 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
                           (((src_buffer == GR_BUFFER_BACKBUFFER) && (gc->hwDep.cvgDep.backBuf == 2)) ||
                            ((src_buffer == GR_BUFFER_FRONTBUFFER) && (gc->hwDep.cvgDep.frontBuf == 2))));
 
+    /* [retro3dfx voodoo2] Finish the frame before reading it. fifoLfbP is set below so the
+     * lock accepts the third buffer, and it also skips the lock's idle: without this the
+     * read raced the chip on every buffer, and the allocation change below (fbiInit5,
+     * written straight to the chip, not through the command FIFO) made whatever was still
+     * queued draw with no depth buffer - its depth writes in colour memory (Glide 2's copy
+     * of this path, .243, 2026-12-21). The same idle grLfbLock does. */
+    P6FENCE;
+#if defined(GLIDE3) && defined(GLIDE3_ALPHA)
+    grFinish();
+#else
+    grSstIdle();
+#endif
     if (swapP && (gc->grAuxBuf > 0)) sst1InitAllocBuffers(gc->base_ptr, 
                                                           gc->grColBuf, 
                                                           0);

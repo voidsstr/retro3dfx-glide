@@ -1548,6 +1548,9 @@ __errSliExit:
 #endif
 
   _GlideRoot.windowsInit = FXTRUE; /* to avoid race with grSstControl() */
+  V2TRACE("grSstWinOpen ok: %dx%d, %d colour buffer(s), %d aux",   /* [retro3dfx voodoo2] */
+          (int)gc->state.screen_width, (int)gc->state.screen_height,
+          (int)gc->grColBuf, (int)gc->grAuxBuf);
   v2prof_open();   /* [retro3dfx voodoo2] FX_V2_PROF: the splash is over; sample this thread */
   v2tgt_open();    /* [retro3dfx voodoo2] FX_V2_TGT: the game is loaded; count its timer calls */
 
