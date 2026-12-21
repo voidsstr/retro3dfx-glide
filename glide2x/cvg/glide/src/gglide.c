@@ -173,6 +173,8 @@
 #include "v2shot.h"   /* [retro3dfx voodoo2] FX_V2_SHOT frame capture */
 #define V2PROF_IMPL   /* [retro3dfx voodoo2] FX_V2_PROF lives in this file */
 #include "v2prof.h"   /* [retro3dfx voodoo2] FX_V2_PROF sampling profiler */
+#define V2TGT_IMPL    /* [retro3dfx voodoo2] FX_V2_TGT lives in this file */
+#include "v2tgt.h"    /* [retro3dfx voodoo2] FX_V2_TGT timer-call count */
 
 #if defined(_WIN32) || defined(__WIN32__)
 static int
@@ -783,6 +785,7 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
   V2TC_FORGET();   /* [retro3dfx voodoo2] ... or across a swap */
   V2SHOT_ON_SWAP(gc);   /* [retro3dfx voodoo2] FX_V2_SHOT: the finished frame */
   v2prof_swap();        /* [retro3dfx voodoo2] FX_V2_PROF: a frame, so samples count */
+  v2tgt_swap();         /* [retro3dfx voodoo2] FX_V2_TGT: a frame */
 
 #if (GLIDE_PLATFORM & GLIDE_HW_CVG)
   if (gc->hwDep.cvgDep.singleBufferP) return;
@@ -1737,6 +1740,7 @@ GR_ENTRY(grGlideShutdown, void, (void))
   V2TRACE("grGlideShutdown (initialized %d)", (int)_GlideRoot.initialized);
   V2TC_FORGET();
   v2prof_close("shutdown");   /* [retro3dfx voodoo2] FX_V2_PROF: the final profile */
+  v2tgt_close("shutdown");    /* [retro3dfx voodoo2] FX_V2_TGT: report, put the slots back */
 #if V2_FANSTAT
   v2fs_report("shutdown");
 #endif

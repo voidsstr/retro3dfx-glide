@@ -237,6 +237,7 @@
 #include "fxglide.h"
 #include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 #include "v2prof.h"   /* [retro3dfx voodoo2] FX_V2_PROF sampling profiler */
+#include "v2tgt.h"    /* [retro3dfx voodoo2] FX_V2_TGT timer-call count */
 
 #if GLIDE3
 #define kRevisionOffset 0x00UL
@@ -346,6 +347,7 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
     V2TRACE("DllMain: PROCESS_DETACH (process exit %d)", lpReserved != NULL);
+    v2tgt_close("detach");    /* [retro3dfx voodoo2] FX_V2_TGT: no slot may point into us after this */
     v2prof_close("detach");   /* [retro3dfx voodoo2] FX_V2_PROF, if no shutdown wrote it */
     grGlideShutdown();
 #if DIRECTX

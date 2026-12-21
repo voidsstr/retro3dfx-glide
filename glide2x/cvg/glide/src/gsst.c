@@ -346,6 +346,7 @@
 #include "fxglide.h"
 #include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 #include "v2prof.h"   /* [retro3dfx voodoo2] FX_V2_PROF sampling profiler */
+#include "v2tgt.h"    /* [retro3dfx voodoo2] FX_V2_TGT timer-call count */
 #include "fxsplash.h"
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
@@ -1592,6 +1593,7 @@ __errSliExit:
   _GlideRoot.windowsInit = FXTRUE; /* to avoid race with grSstControl() */
   V2TC_FORGET();   /* [retro3dfx voodoo2] a reset in the open, the splash: start clean */
   v2prof_open();   /* [retro3dfx voodoo2] FX_V2_PROF: the splash is over; sample this thread */
+  v2tgt_open();    /* [retro3dfx voodoo2] FX_V2_TGT: the game is loaded; count its timer calls */
 
 BAILOUT:
    GR_RETURN(rv);
