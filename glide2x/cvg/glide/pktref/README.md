@@ -20,15 +20,21 @@ source in this tree (`glide2x/glide_license.txt`).
 | binary | what it is |
 |---|---|
 | `fork_pktref` | host gcc, x86-64, the fork's files at the DLL's own `-O2 -ffast-math`. What the shipped code computes, colour packing included (see below). |
-| `fork_pktref_seq` | the same, built from copies of the three files beside a copy of `fxglide.h` whose `RGBA_COMP` is redefined to sequence its three components. Same arithmetic per component. |
+| `fork_pktref_seq` | the same, with a copy of `fxglide.h` beside the copied files whose `RGBA_COMP` is redefined to sequence its three components. Same arithmetic per component. |
 | `fork_pktref.exe` | `i686-w64-mingw32-gcc` with the DLL's flags (`-O2 -ffast-math -march=pentium`, x87): the DLL's own arithmetic. Console program; run it under Wine. |
 
 `build.sh check` builds the two host binaries and compares their output for every
 `examples/*.txt` with `examples/*.out` (`fork_pktref`) and `examples/*.seq.out`
-(`fork_pktref_seq`); it exits 1 on any difference. Both host builds are linked
-non-PIE: `FARRAY()` casts a vertex pointer to `int`, so the vertices (static
-arrays) must sit below 2 GB. The binaries' md5 depends on the output folder
-(`__FILE__` paths are compiled in); their output does not.
+(`fork_pktref_seq`); it exits 1 on any difference.
+
+The fork's three files are compiled from copies under the output folder. Beside
+them is an `fxinline.h` that the fork's own `src/fxgasm_cross.sh` writes for that
+build's compiler. The tree's `fxinline.h` is gitignored and exists only after a
+DLL build, so a fresh clone builds the oracle too; it is never read here. Nothing
+is written into the tree. Paths must not contain spaces. Both host builds are
+linked non-PIE: `FARRAY()` casts a vertex pointer to `int`, so the vertices
+(static arrays) must sit below 2 GB. The binaries' md5 depends on the output
+folder (`__FILE__` paths are compiled in); their output does not.
 
 ## Input (stdin)
 
@@ -113,6 +119,6 @@ So (0.5, 1.5, 2.5) packs to 0x00000102.
 
 ## Arithmetic
 
-The host build computes in SSE single precision; the DLL computes in x87 with the game's FPU control word. Words that are copies (x, y and the parameters) and the packed colour do not depend on that. The software cull test of a triangle whose signed area is within rounding of zero can. `fork_pktref.exe` under Wine runs with Wine's default control word.
+The host build computes in SSE single precision; the DLL computes in x87 with the game's FPU control word. For finite inputs, words that are copies (x, y and the parameters) and the packed colour do not depend on that. The software cull test of a triangle whose signed area is within rounding of zero can. `fork_pktref.exe` under Wine runs with Wine's default control word.
 
-Verified on 2026-12-22. The four `examples/*.txt` give byte-identical output from `fork_pktref` and from `fork_pktref.exe`, run under Wine in docker image `retro-wine-gl:bookworm` (247 FIFO words). `build.sh check` fails when the fan limit in gdraw.c is broken in a scratch copy (`FIFO_MAX_VERT` 15 to 14: `split` differs, exit 1).
+Verified on 2026-12-22. The four `examples/*.txt` give byte-identical output from `fork_pktref` and from `fork_pktref.exe`, run under Wine in docker image `retro-wine-gl:bookworm` (247 FIFO words). `build.sh check` passes in a `git archive` export with no `fxinline.h`, and fails in one when the fan limit in gdraw.c is broken (`FIFO_MAX_VERT` 15 to 14: `split` differs, exit 1) or when `RGBA_COMP` is sequenced in `fxglide.h` (`colour`, `params` and `split` differ).

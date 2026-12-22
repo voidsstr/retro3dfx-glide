@@ -1,12 +1,16 @@
 #!/bin/sh
 # build.sh [native|win32|all|check] [outdir] - build fork_pktref from this fork's
 # own Glide 2 sources (gglide.c, gxdraw.c, gdraw.c: unmodified). See README.md.
-#   check   native, then every examples/*.txt against examples/*.out (fork_pktref)
-#           and examples/*.seq.out (fork_pktref_seq); exit 1 on any difference
 #   native  fork_pktref      host gcc, x86-64, the fork's files at the DLL's -O2 -ffast-math
-#           fork_pktref_seq  the same at -O0: each packed colour component from its own sum
+#           fork_pktref_seq  the same with RGBA_COMP sequenced: each packed colour
+#                            component from its own sum (see seqhdr below)
 #   win32   fork_pktref.exe  i686-w64-mingw32-gcc with the DLL's own flags (x87,
 #           -O2 -ffast-math -march=pentium): the DLL's arithmetic; run it under Wine
+#   check   native, then every examples/*.txt against examples/*.out (fork_pktref)
+#           and examples/*.seq.out (fork_pktref_seq); exit 1 on any difference
+# The three files are compiled from copies, beside an fxinline.h written for that
+# compiler by the fork's own fxgasm_cross.sh. The tree's fxinline.h is gitignored
+# and exists only after a DLL build; it is never read here.
 # Both host builds are non-PIE: FARRAY() casts vertex pointers to int, so the
 # vertices (static) must sit below 2 GB.
 set -eu
@@ -23,18 +27,28 @@ DEFS="-DGLIDE_HW_TRI_SETUP=1 -DGLIDE_PACKED_RGB=1 -DGLIDE_TRI_CULLING=1 -DGLIDE_
  -DUSE_PACKET_FIFO=1 -DGLIDE_PACKET3_TRI_SETUP=1 -DGLIDE_SPLASH -DNDEBUG"
 INC="-I$SRC -I$CVG/incsrc -I$CVG/init -I$SW/fxmisc -I$SW/newpci/pcilib -I$SW/fxmemmap"
 
-build() { # <cc> <out> <optimisation of the fork's files> <flags for all...>
-  cc=$1 out=$2 opt=$3; shift 3
+stage() { # <dir> <cc> <flags...> - copies of the three files, and fxinline.h for <cc>
+  d=$1 cc=$2; shift 2
+  rm -rf "$d"; mkdir -p "$d"
+  cp "$SRC/gglide.c" "$SRC/gxdraw.c" "$SRC/gdraw.c" "$SRC/fxgasm.c" "$SRC/fxgasm_cross.sh" "$d/"
+  (cd "$d" && sh ./fxgasm_cross.sh "$cc" "$* $DEFS $INC")
+  rm -f "$d/fxgasm.c" "$d/fxgasm_cross.sh" "$d/fxgasm.h"
+  grep -q '^#define kInternalFogTableEntryCount 0x' "$d/fxinline.h" ||
+    { echo "build.sh: fxgasm_cross.sh wrote no kInternalFogTableEntryCount" >&2; exit 1; }
+}
+
+build() { # <cc> <out> <stage dir> <optimisation of the fork's files> <flags for all...>
+  cc=$1 out=$2 d=$3 opt=$4; shift 4
   objs=""
-  for f in "$HERE/fork_pktref.c" "$SRC/gglide.c" "$SRC/gxdraw.c" "$SRC/gdraw.c"; do
-    o="$OUT/$(basename "$out" .exe)-$(basename "$f" .c).o"
+  for f in "$HERE/fork_pktref.c" "$d/gglide.c" "$d/gxdraw.c" "$d/gdraw.c"; do
+    o="$d/$(basename "$f" .c).o"
     # the fork's files as the DLL compiles them, warnings and all; ours with -Wall
     case $f in */fork_pktref.c) w="-O2 -Wall";; *) w="$opt -w";; esac
     $cc "$@" $w $DEFS $INC -c -o "$o" "$f"
     objs="$objs $o"
   done
   $cc "$@" -o "$out" $objs
-  rm -f $objs
+  rm -rf "$d"
   echo "built $out ($(md5sum < "$out" | cut -c1-32), $(stat -c %s "$out") B)"
 }
 
@@ -42,12 +56,12 @@ build() { # <cc> <out> <optimisation of the fork's files> <flags for all...>
 # it, B | G | R each assign _GlideRoot.pool.ftemp1 and read it back unsequenced
 # (C11 6.5p2); gcc's front end hoists the three assignments ahead of the three
 # reads at every -O, so G and B come out of R's sum - in the DLL's own
-# grDrawPolygonVertexList and C trisetup as here (README.md). This build
-# compiles copies of the three files beside a copy of fxglide.h with that one
-# macro redefined, the same arithmetic per component.
-seqsrc() {
-  S=$OUT/seqsrc; rm -rf "$S"; mkdir -p "$S"
-  cp "$SRC/gglide.c" "$SRC/gxdraw.c" "$SRC/gdraw.c" "$SRC/fxglide.h" "$S/"
+# grDrawPolygonVertexList and C trisetup as here (README.md). This build puts
+# a copy of fxglide.h beside the staged copies, with that one macro redefined:
+# the same arithmetic per component.
+seqhdr() { # <stage dir>
+  S=$1
+  cp "$SRC/fxglide.h" "$S/"
   cat >> "$S/fxglide.h" <<'EOS'
 
 /* [fork_pktref seq] each component on its own, in order */
@@ -68,15 +82,17 @@ case $WHAT in native|all|check)
   # sections + --gc-sections: the host link then needs none of what gglide.c's
   # other entry points call (fork_pktref.c's stubs are for the PE link)
   H="-fpermissive -fno-pie -no-pie -ffunction-sections -fdata-sections -Wl,--gc-sections"
-  build gcc "$OUT/fork_pktref" "-O2 -ffast-math" $H
-  seqsrc
-  SRC0=$SRC; SRC=$OUT/seqsrc
-  build gcc "$OUT/fork_pktref_seq" "-O2 -ffast-math" $H
-  SRC=$SRC0; rm -rf "$OUT/seqsrc" ;;
+  stage "$OUT/stage-native" gcc $H
+  build gcc "$OUT/fork_pktref" "$OUT/stage-native" "-O2 -ffast-math" $H
+  stage "$OUT/stage-seq" gcc $H
+  seqhdr "$OUT/stage-seq"
+  build gcc "$OUT/fork_pktref_seq" "$OUT/stage-seq" "-O2 -ffast-math" $H ;;
 esac
 case $WHAT in win32|all)
-  build i686-w64-mingw32-gcc "$OUT/fork_pktref.exe" "-O2 -ffast-math" -m32 -march=pentium \
-    -mtune=pentium -D__USE_MINGW_ANSI_STDIO=0 -D__WIN32__ -DDIRECTX -D__3Dfx_PCI_CFG__ -UWINNT \
+  W="-m32 -march=pentium -mtune=pentium -D__USE_MINGW_ANSI_STDIO=0 -D__WIN32__ -DDIRECTX
+ -D__3Dfx_PCI_CFG__ -UWINNT"
+  stage "$OUT/stage-win32" i686-w64-mingw32-gcc $W
+  build i686-w64-mingw32-gcc "$OUT/fork_pktref.exe" "$OUT/stage-win32" "-O2 -ffast-math" $W \
     -static-libgcc -s ;;
 esac
 case $WHAT in check)
