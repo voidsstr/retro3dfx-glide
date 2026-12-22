@@ -1,0 +1,35 @@
+# a 17-vertex fan: 15 + 2 (BDDDDD then DDDDDD)
+state paramIndex=rgb|ooz
+v 100 100 r=10 g=20 b=30 ooz=1
+v 110 100 r=11 g=21 b=31 ooz=2
+v 118 106 r=12 g=22 b=32 ooz=3
+v 121 115 r=13 g=23 b=33 ooz=4
+v 120 125 r=14 g=24 b=34 ooz=5
+v 115 133 r=15 g=25 b=35 ooz=6
+v 107 138 r=16 g=26 b=36 ooz=7
+v 98 139 r=17 g=27 b=37 ooz=8
+v 89 136 r=18 g=28 b=38 ooz=9
+v 82 130 r=19 g=29 b=39 ooz=10
+v 79 121 r=20 g=30 b=40 ooz=11
+v 80 112 r=21 g=31 b=41 ooz=12
+v 84 104 r=22 g=32 b=42 ooz=13
+v 91 99 r=23 g=33 b=43 ooz=14
+v 100 97 r=24 g=34 b=44 ooz=15
+v 104 97 r=25 g=35 b=45 ooz=16
+v 106 98 r=26 g=36 b=46 ooz=17
+poly
+# room for three vertices (4 + 3 x 16 bytes): Glide sends 3, asks for room, sends 2
+room 52
+refill 4096
+v 0 0 r=1 g=2 b=3 ooz=1
+v 10 0 r=1 g=2 b=3 ooz=1
+v 10 10 r=1 g=2 b=3 ooz=1
+v 5 15 r=1 g=2 b=3 ooz=1
+v 0 10 r=1 g=2 b=3 ooz=1
+poly
+# a triangle that does not fit: makeroom before its header
+room 20
+v 0 0 r=1 g=2 b=3 ooz=1
+v 10 0 r=1 g=2 b=3 ooz=1
+v 0 10 r=1 g=2 b=3 ooz=1
+tri

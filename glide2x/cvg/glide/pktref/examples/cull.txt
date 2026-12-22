@@ -1,0 +1,31 @@
+# software culling of independent triangles (gxdraw.c) - signed area of A(0,0) B(10,0) C(0,10) is +100
+state paramIndex=ooz cull=negative
+v 0 0 ooz=1
+v 10 0 ooz=2
+v 0 10 ooz=3
+tri
+v 0 0 ooz=1
+v 0 10 ooz=3
+v 10 0 ooz=2
+tri
+state paramIndex=ooz cull=positive
+v 0 0 ooz=1
+v 10 0 ooz=2
+v 0 10 ooz=3
+tri
+v 0 0 ooz=1
+v 0 10 ooz=3
+v 10 0 ooz=2
+tri
+# zero area: culled whatever the mode
+state paramIndex=ooz cull=disable
+v 0 0
+v 5 5
+v 10 10
+tri
+# strips/fans keep hw culling: the polygon header carries it
+state paramIndex=ooz cull=negative
+v 0 0 ooz=1
+v 0 10 ooz=3
+v 10 0 ooz=2
+poly

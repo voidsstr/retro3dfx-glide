@@ -1,0 +1,10 @@
+# smooth-shaded, z- and w-buffered: a triangle, then the same three vertices as a polygon
+state paramIndex=rgb|a|ooz|oow cull=disable
+v 10 10 r=255 g=128 b=0 a=255 ooz=1000 oow=1
+v 100 10 r=0 g=255 b=0 a=128 ooz=2000 oow=0.5
+v 10 100 r=0 g=0 b=255 a=0 ooz=3000 oow=0.25
+tri
+v 10 10 r=255 g=128 b=0 a=255 ooz=1000 oow=1
+v 100 10 r=0 g=255 b=0 a=128 ooz=2000 oow=0.5
+v 10 100 r=0 g=0 b=255 a=0 ooz=3000 oow=0.25
+poly
