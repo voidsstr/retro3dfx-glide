@@ -354,6 +354,128 @@
 #include <windows.h>
 #endif
 
+/* [retro3dfx voodoo2] FX_V2_FIFORATE: what one CMDFIFO word costs the CPU on this box, read
+ * once at the first open - the timed loops and the reasons are in swlibs/fxmisc/v2fifo.h.
+ * Off unless the variable is set; then this only adds one GetEnvironmentVariable to the
+ * first open, and nothing anywhere else. */
+#if USE_PACKET_FIFO && defined(__GNUC__) && defined(__i386__) && (defined(_WIN32) || defined(__WIN32__))
+#include "v2fifo.h"
+#define V2FIFO_BUILT 1
+
+/* Every word the FIFO pointer passes over must be written: a stale word is a command the chip
+ * would parse, and b2b writes whole groups of 8. */
+typedef char v2fifo_chunks_are_whole[((V2FIFO_CHUNK % 8u) == 0 &&
+                                      (V2FIFO_WORDS % V2FIFO_CHUNK) == 0) ? 1 : -1];
+
+static unsigned long _grV2FifoRooms;    /* chunks that had to call _FifoMakeRoom first */
+
+/* `words` NOPs through Glide's own FIFO, V2FIFO_CHUNK at a time, each chunk made room for
+ * first exactly as GR_CHECK_FOR_ROOM does - outside the timed stores. Returns the clocks of
+ * the stores alone; *all = the whole span, the room checks included. */
+static unsigned long long
+_grV2FifoRun(int spread, FxU32 words, unsigned long long *all)
+{
+  GR_DCL_GC;
+  unsigned long long clk = 0;
+  const unsigned long long t0 = v2fifo_rdtsc();
+
+  _grV2FifoRooms = 0;
+  while (words) {
+    const FxU32 n = MIN(words, V2FIFO_CHUNK);
+    const FxI32 bytes = (FxI32)(n << 2);
+
+    if (gc->cmdTransportInfo.fifoRoom < bytes) {
+      _grV2FifoRooms++;
+      _FifoMakeRoom(bytes, __FILE__, __LINE__);
+    }
+    clk += (spread
+            ? v2fifo_spread(gc->cmdTransportInfo.fifoPtr, n)
+            : v2fifo_b2b(gc->cmdTransportInfo.fifoPtr, n));
+    gc->cmdTransportInfo.fifoPtr += n;
+    gc->cmdTransportInfo.fifoRoom -= bytes;
+    words -= n;
+  }
+  *all = v2fifo_rdtsc() - t0;
+  return clk;
+}
+
+/* x100 as "a.bc" for wvsprintfA, which has no %f */
+#define V2FIFO_FIX(__x) (unsigned long)((__x) / 100UL), (unsigned long)((__x) % 100UL)
+
+/* Once per load of this DLL, at the end of the first successful grSstWinOpen. */
+static void
+_grV2FifoRate(void)
+{
+  static int done;
+  GR_DCL_GC;
+  char val[32], tr[4];
+  DWORD len;
+  volatile unsigned int sink = 0;
+  unsigned long pass, k;
+  unsigned long long best_b2b = ~0ULL, best_spread = ~0ULL, best_fp = ~0ULL, best_busy = ~0ULL;
+
+  if (done) return;
+  done = 1;
+  len = GetEnvironmentVariableA("FX_V2_FIFORATE", val, sizeof val);
+  if (!len) return;                                 /* unset or empty: off */
+  if (len >= sizeof val) lstrcpynA(val, "(long value)", sizeof val);
+  else if (!v2fifo_on(val)) return;                 /* "0": off */
+  if (!GetEnvironmentVariableA("FX_V2_TRACE", tr, sizeof tr)) return;   /* nowhere to report */
+  if (_GlideRoot.CPUType.family < 5 || !(v2fifo_cpuid1_edx() & 0x10u)) {
+    V2TRACE("FX_V2_FIFORATE=%s: this CPU has no time-stamp counter - not run", val);
+    return;
+  }
+  V2TRACE("FX_V2_FIFORATE=%s: %lu packet-0 NOPs a pattern, %lu-word chunks, %lu passes; "
+          "FIFO %lu bytes; cpu family %d model %d",
+          val, (unsigned long)V2FIFO_WORDS, (unsigned long)V2FIFO_CHUNK,
+          (unsigned long)V2FIFO_PASSES, (unsigned long)gc->cmdTransportInfo.fifoSize,
+          _GlideRoot.CPUType.family, _GlideRoot.CPUType.model);
+  for (pass = 1; pass <= V2FIFO_PASSES; pass++) {
+    unsigned long long b2b, b2bAll, spread, spreadAll, fp, busy, busyAll;
+    unsigned long roomB2b, roomSpread, roomBusy;
+
+    grSstIdle();                                    /* each idle pattern starts on an empty FIFO */
+    b2b = _grV2FifoRun(0, V2FIFO_WORDS, &b2bAll);
+    roomB2b = _grV2FifoRooms;
+    grSstIdle();
+    spread = _grV2FifoRun(1, V2FIFO_WORDS, &spreadAll);
+    roomSpread = _grV2FifoRooms;
+    fp = v2fifo_fponly(&sink, V2FIFO_WORDS);
+    grSstIdle();
+    for (k = 0; k < V2FIFO_CLEARS; k++)             /* queued first: the chip fills while we store */
+      grBufferClear(0, 0, GR_WDEPTHVALUE_FARTHEST);
+    busy = _grV2FifoRun(0, V2FIFO_WORDS, &busyAll);
+    roomBusy = _grV2FifoRooms;
+    grSstIdle();
+
+    V2TRACE("FX_V2_FIFORATE pass %lu: b2b %lu clk = %lu.%02lu clk/word (%lu clk with %lu room check(s))",
+            pass, (unsigned long)b2b, V2FIFO_FIX(v2fifo_x100(b2b, V2FIFO_WORDS)),
+            (unsigned long)b2bAll, roomB2b);
+    V2TRACE("FX_V2_FIFORATE pass %lu: spread %lu clk = %lu.%02lu clk/word (%lu clk with %lu room check(s)); "
+            "the x87 work alone %lu clk = %lu.%02lu",
+            pass, (unsigned long)spread, V2FIFO_FIX(v2fifo_x100(spread, V2FIFO_WORDS)),
+            (unsigned long)spreadAll, roomSpread,
+            (unsigned long)fp, V2FIFO_FIX(v2fifo_x100(fp, V2FIFO_WORDS)));
+    V2TRACE("FX_V2_FIFORATE pass %lu: busy %lu clk = %lu.%02lu clk/word (%lu clk with %lu room check(s)), "
+            "behind %lu full-screen clear(s)",
+            pass, (unsigned long)busy, V2FIFO_FIX(v2fifo_x100(busy, V2FIFO_WORDS)),
+            (unsigned long)busyAll, roomBusy, (unsigned long)V2FIFO_CLEARS);
+    best_b2b = v2fifo_min(best_b2b, b2b);
+    best_spread = v2fifo_min(best_spread, spread);
+    best_fp = v2fifo_min(best_fp, fp);
+    best_busy = v2fifo_min(best_busy, busy);
+  }
+  V2TRACE("FX_V2_FIFORATE result: back to back %lu.%02lu clk/word with the chip idle, %lu.%02lu "
+          "behind its clears; spread %lu.%02lu clk/word over %lu.%02lu of x87 work, so a store "
+          "exposes %lu.%02lu",
+          V2FIFO_FIX(v2fifo_x100(best_b2b, V2FIFO_WORDS)),
+          V2FIFO_FIX(v2fifo_x100(best_busy, V2FIFO_WORDS)),
+          V2FIFO_FIX(v2fifo_x100(best_spread, V2FIFO_WORDS)),
+          V2FIFO_FIX(v2fifo_x100(best_fp, V2FIFO_WORDS)),
+          V2FIFO_FIX(v2fifo_exposed_x100(best_spread, best_fp, V2FIFO_WORDS)));
+}
+#endif /* FX_V2_FIFORATE */
+
 /*-------------------------------------------------------------------
   Function: grSstWinOpen
   Date: 3/16
@@ -1595,6 +1717,9 @@ __errSliExit:
   V2TRACE("grSstWinOpen ok: %dx%d, %d colour buffer(s), %d aux",   /* [retro3dfx voodoo2] */
           (int)gc->state.screen_width, (int)gc->state.screen_height,
           (int)gc->grColBuf, (int)gc->grAuxBuf);
+#ifdef V2FIFO_BUILT
+  _grV2FifoRate(); /* [retro3dfx voodoo2] FX_V2_FIFORATE: the FIFO write-rate self-test, before the profiler starts */
+#endif
   v2prof_open();   /* [retro3dfx voodoo2] FX_V2_PROF: the splash is over; sample this thread */
   v2tgt_open();    /* [retro3dfx voodoo2] FX_V2_TGT: the game is loaded; count its timer calls */
 
