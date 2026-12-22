@@ -1764,6 +1764,118 @@ GR_ENTRY(grSstWinClose, void, (void))
 #undef FN_NAME
 } /* grSstWinClose */
 
+/*-------------------------------------------------------------------
+  Function: fxV2XGetTransport
+  Library: Glide
+  Description:
+  [retro3dfx voodoo2] The private FIFO transport, ABI 1, for mglx -
+  retro-agent's own Voodoo 2 MiniGL (voodoo-cleanroom/docs/
+  v2-minigl-plan.md 9.1, WP8). mglx writes its own packet-3 strips,
+  fans and independent triangles into the CMDFIFO instead of calling
+  grDrawTriangle for each triangle. It looks this up with
+  GetProcAddress(GetModuleHandleA("glide2x.dll"), "_fxV2XGetTransport@4")
+  after every grSstWinOpen, and draws through Glide when the export is
+  absent or the call returns NULL.
+
+  The contract:
+  - NULL when abiWanted is not 1; when no window is open (before
+    grSstWinOpen, after grSstWinClose); when SSTV2_CMDFIFO_NOHOLES is
+    set, read as sst1InitCmdFifo reads it, because a header written
+    last needs the chip's hole counting (spec 11.3.1.2); and when
+    FX_V2_CMD_TRANSPORT=0 (read once, as Glide 3's switch is).
+  - The struct is 44 bytes on Win32, in this order (pinned below). Its
+    pointers are those of the gc current at the call and are valid from
+    grSstWinOpen to grSstWinClose: fetch again after an open or a
+    grSstSelect.
+  - Never call Glide with a packet open; never write while an LFB lock
+    is held. Glide 2 holds no state back (GR_FLUSH_STATE is empty here),
+    so nothing of Glide's is pending when the client writes.
+  - Reserve the whole packet first: makeRoom(bytes) returns with
+    *fifoRoom >= bytes and may wrap the FIFO, so re-read *fifoPtr after
+    it. Write the vertex dwords in address order and the header last,
+    then advance *fifoPtr and take the bytes off *fifoRoom; never move
+    *fifoPtr back.
+  - *stateSerial changes whenever Glide rebuilds the packet layout, the
+    vertex size or the cull/strip header (_grUpdateParamIndex,
+    _grRebuildDataList, _grUpdateTriPacketHdr): re-read *cullStripHdr,
+    *paramMask and *vertexBytes when it has.
+  - flags bit 0: the vertex continuation (V2TC) is built in. Then call
+    forget() after writing packets and before the next public grDraw*
+    call. Without V2TC the bit is clear and forget() does nothing.
+  -------------------------------------------------------------------*/
+typedef struct {
+  FxU32         abi;           /* 1 */
+  FxU32         size;          /* sizeof(FxV2XTransport) */
+  FxU32**       fifoPtr;       /* the next FIFO dword to write */
+  FxI32*        fifoRoom;      /* bytes left before makeRoom is needed */
+  const FxU32*  cullStripHdr;  /* sMode << 22 | paramMask | 3 */
+  const FxU32*  paramMask;     /* header bits 21:10 + the packed-colour bit 28 */
+  const FxI32*  vertexBytes;   /* bytes per vertex in a packet: (2 + params) * 4 */
+  const FxU32*  stateSerial;   /* changes when any of the three above may have */
+  FxU32         flags;         /* bit 0: V2TC built in */
+  void (FX_CALL *makeRoom)(FxI32 bytes);
+  void (FX_CALL *forget)(void);
+} FxV2XTransport;
+
+#if defined(__i386__) || defined(_M_IX86)
+#define FXV2X_ABI_AT(f, off) \
+  typedef char fxv2x_abi_##f[(offsetof(FxV2XTransport, f) == (off)) ? 1 : -1]
+FXV2X_ABI_AT(abi, 0);          FXV2X_ABI_AT(size, 4);          FXV2X_ABI_AT(fifoPtr, 8);
+FXV2X_ABI_AT(fifoRoom, 12);    FXV2X_ABI_AT(cullStripHdr, 16); FXV2X_ABI_AT(paramMask, 20);
+FXV2X_ABI_AT(vertexBytes, 24); FXV2X_ABI_AT(stateSerial, 28);  FXV2X_ABI_AT(flags, 32);
+FXV2X_ABI_AT(makeRoom, 36);    FXV2X_ABI_AT(forget, 40);
+typedef char fxv2x_abi_size[(sizeof(FxV2XTransport) == 44) ? 1 : -1];
+#undef FXV2X_ABI_AT
+#endif
+
+FxU32 _grV2XSerial;            /* fxglide.h; bumped in gglide.c */
+static int _grV2XMode = -1;    /* FX_V2_CMD_TRANSPORT, read once: 0 = off */
+
+static void FX_CALL
+_grV2XMakeRoom(FxI32 bytes)
+{
+  GR_DCL_GC;
+  if (gc->cmdTransportInfo.fifoRoom < bytes)
+    _FifoMakeRoom(bytes, __FILE__, __LINE__);
+}
+
+static void FX_CALL
+_grV2XForget(void)
+{
+  V2TC_FORGET();
+}
+
+GR_ENTRY(fxV2XGetTransport, const FxV2XTransport*, (FxU32 abiWanted))
+{
+  static FxV2XTransport t;
+  GR_DCL_GC;
+
+  if (_grV2XMode < 0) {
+    const char* e = GETENV("FX_V2_CMD_TRANSPORT");
+    _grV2XMode = !(e && e[0] == '0' && e[1] == '\0');
+  }
+  if ((abiWanted != 1) || !_grV2XMode) return NULL;
+  if ((gc == NULL) || !gc->open) return NULL;
+  if (GETENV("SSTV2_CMDFIFO_NOHOLES") != NULL) return NULL;
+
+  t.abi          = 1;
+  t.size         = sizeof(t);
+  t.fifoPtr      = &gc->cmdTransportInfo.fifoPtr;
+  t.fifoRoom     = &gc->cmdTransportInfo.fifoRoom;
+  t.cullStripHdr = &gc->cmdTransportInfo.cullStripHdr;
+  t.paramMask    = &gc->cmdTransportInfo.paramMask;
+  t.vertexBytes  = &_GlideRoot.curVertexSize;
+  t.stateSerial  = &_grV2XSerial;
+#if GLIDE_TRI_CONT
+  t.flags        = 1;
+#else
+  t.flags        = 0;
+#endif
+  t.makeRoom     = _grV2XMakeRoom;
+  t.forget       = _grV2XForget;
+  return &t;
+} /* fxV2XGetTransport */
+
 GR_ENTRY(grSstControl, FxBool, (GrControl_t code)) 
 {
   GR_DCL_GC;
