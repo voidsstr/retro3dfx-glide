@@ -2054,6 +2054,9 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   switch( ul_reason_for_call ) {
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+    _grFifoStatDetach(lpReserved != NULL); /* [retro3dfx FIFOSTAT] a trace no grSstWinClose wrote goes out here, through the handle opened at its start */
+#endif /* [retro3dfx FIFOSTAT] */
     grGlideShutdown();
 #ifdef GLIDE_INIT_HWC
     hwcUnmapMemory();

@@ -800,6 +800,9 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
 #define FN_NAME "_FifoMakeRoom"
 
   GR_BEGIN_NOFIFOCHECK(FN_NAME"()\n", 400);
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  _grFifoStatMr++; /* [retro3dfx FIFOSTAT] MakeRoom calls: an add, no test; the trace reads the difference */
+#endif /* [retro3dfx FIFOSTAT] */
 
   if ( gc->windowed ) {
 #if defined(GLIDE_INIT_HWC) && !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32)
@@ -1010,6 +1013,16 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
         unsigned long lastHwRead = gc->cmdTransportInfo.fifoRead;
         FxI32 roomToReadPtr = gc->cmdTransportInfo.roomToReadPtr;
         FxU32 stuckPolls = 0;   /* [retro3dfx G3] */
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+        int fsOn = 0; /* [retro3dfx FIFOSTAT] time the poll loop: tested only when about to poll */
+        h5fs_u64 fsT0 = 0; /* [retro3dfx FIFOSTAT] */
+        FxU32 fsPolls0 = 0; /* [retro3dfx FIFOSTAT] */
+        if ((roomToReadPtr < blockSize) && H5FS_GC(gc)) { /* [retro3dfx FIFOSTAT] */
+          fsOn = 1; /* [retro3dfx FIFOSTAT] */
+          fsPolls0 = gc->stats.fifoStalls; /* [retro3dfx FIFOSTAT] the loop's own poll count */
+          fsT0 = _grFifoStatTsc(); /* [retro3dfx FIFOSTAT] */
+        } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
         
         while (roomToReadPtr < blockSize) {
           unsigned long curReadPtr = HW_FIFO_PTR(FXTRUE);
@@ -1132,6 +1145,10 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
           lastHwRead = curReadPtr;
         }
 
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+        if (fsOn) /* [retro3dfx FIFOSTAT] */
+          _grFifoStatRoomWait(gc, fsT0, gc->stats.fifoStalls - fsPolls0, stuckPolls > 4000000UL); /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
         GR_ASSERT((lastHwRead >= (FxU32)gc->cmdTransportInfo.fifoStart) &&
                   (lastHwRead < (FxU32)gc->cmdTransportInfo.fifoEnd));
 
@@ -1193,6 +1210,10 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
         gc->stats.fifoWrapDepth += GR_GET(hw->cmdFifoDepth);
 #endif /* GLIDE_USE_DEBUG_FIFO */
 
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+        if (H5FS_GC(gc)) /* [retro3dfx FIFOSTAT] bank the lap, the jump packet included (autoBump stores it without advancing) */
+          _grFifoStatWrap(gc, gc->cmdTransportInfo.autoBump ? (FxU32) sizeof(FxU32) : 0); /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
         /* Reset fifo ptr to start */
         gc->cmdTransportInfo.fifoPtr = gc->cmdTransportInfo.fifoStart;
 

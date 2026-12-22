@@ -285,6 +285,28 @@ if (!gc->cmdTransportInfo.autoBump && \
      fence and set a new gcFifo->lastFence value
    */
 
+#ifndef GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] the FX_GLIDE_FIFOSTAT trace (h5fifostat.h, fifostat.c) */
+#define GLIDE_FIFOSTAT 1 /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] a session STARTS here: while tracing, fenceLimit is INT_MIN, */
+/* [retro3dfx FIFOSTAT] so every room check takes the fence branch and _grFifoStatStart makes Glide's */
+/* [retro3dfx FIFOSTAT] own fence test with the real limit. Off, nothing is added outside that branch. */
+#define GR_CHECK_FOR_FENCE(__writeSize) /* [retro3dfx FIFOSTAT] */ \
+do { /* [retro3dfx FIFOSTAT] */ \
+  const FxU32 locWriteSize = __writeSize >> 2; /* [retro3dfx FIFOSTAT] */ \
+  const FxI32 fsFenceDist = (FxI32) ((gc->cmdTransportInfo.fifoPtr + locWriteSize) - /* [retro3dfx FIFOSTAT] */ \
+                                     gc->cmdTransportInfo.lastFence); /* [retro3dfx FIFOSTAT] */ \
+  if (fsFenceDist >= _GlideRoot.environment.fenceLimit) { /* [retro3dfx FIFOSTAT] the original test */ \
+    if (H5FS_ON()) /* [retro3dfx FIFOSTAT] */ \
+      _grFifoStatStart(gc, fsFenceDist, __FILE__, __LINE__); /* [retro3dfx FIFOSTAT] */ \
+    else { /* [retro3dfx FIFOSTAT] */ \
+      GDBG_INFO(80, "Fencing at 0%x after 0x%x writes\n", gc->cmdTransportInfo.fifoPtr, gc->cmdTransportInfo.fifoPtr - gc->cmdTransportInfo.lastFence); /* [retro3dfx FIFOSTAT] */ \
+      P6FENCE; /* [retro3dfx FIFOSTAT] */ \
+      gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoPtr; /* [retro3dfx FIFOSTAT] */ \
+    } /* [retro3dfx FIFOSTAT] */ \
+  } /* [retro3dfx FIFOSTAT] */ \
+} while (0) /* [retro3dfx FIFOSTAT] */
+#else /* [retro3dfx FIFOSTAT] */
 #define GR_CHECK_FOR_FENCE(__writeSize) \
 do {\
   const FxU32 locWriteSize = __writeSize >> 2;\
@@ -295,6 +317,7 @@ do {\
     gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoPtr;\
   }\
 } while (0)
+#endif /* [retro3dfx FIFOSTAT] */
 
 #define GR_CHECK_FOR_ROOM(__n, __p) \
 do { \
@@ -365,7 +388,11 @@ if (gc->cmdTransportInfo.autoBump) {\
 #  define GR_INC_SIZE(n) gc->counter += n
 #else
   /* define to do nothing */
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] a session ENDS here: one test of _grFifoStatOn when off */
+#  define GR_CHECK_SIZE() do { if (H5FS_ON()) _grFifoStatEnd(gc); } while (0) /* [retro3dfx FIFOSTAT] */
+#else /* [retro3dfx FIFOSTAT] */
 #  define GR_CHECK_SIZE()
+#endif /* [retro3dfx FIFOSTAT] */
 #  define GR_CHECK_SIZE_DIRECT()
 #  define GR_SET_EXPECTED_SIZE(n,p) GR_CHECK_FOR_ROOM(n,p)
 #  define GR_INC_SIZE(n)

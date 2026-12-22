@@ -621,7 +621,15 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
     break;
   case GR_PENDING_BUFFERSWAPS:
     if (plength == 4) {
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+      GR_DCL_GC; /* [retro3dfx FIFOSTAT] */
+      const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] the app's pending-swap query, timed */
+#endif /* [retro3dfx FIFOSTAT] */
       *params = _grBufferNumPending();
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+      if (fsT0) /* [retro3dfx FIFOSTAT] */
+        _grFifoStatEvEnd(H5FS_T_PENDING, fsT0, (FxU32) *params); /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
       retVal = plength;
     }
     break;

@@ -235,6 +235,7 @@ GLIDE_OBJECTS = \
 	gtexdl.o \
 	gaaf.o \
 	xtexdl_def.o
+GLIDE_OBJECTS += fifostat.o # [retro3dfx FIFOSTAT] the FX_GLIDE_FIFOSTAT trace's glue
 
 ifeq ($(USE_DRAWTRI_ASM),1)
 GLIDE_OBJECTS += xdrawtri.o
