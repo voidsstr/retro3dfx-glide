@@ -108,7 +108,7 @@ typedef char h5fs_u64_is_8_bytes[(sizeof(h5fs_u64) == 8) ? 1 : -1];
 /* record types */
 #define H5FS_T_SESSION      0u   /* a: bytes */
 #define H5FS_T_MAKEROOM     1u   /* a: poll iterations; low 24: 1 = WEDGE-BREAK */
-#define H5FS_T_SWAP         2u   /* grBufferSwap; a: cycles in its swap-pending throttle */
+#define H5FS_T_SWAP         2u   /* grBufferSwap; a: cycles from its entry to its throttle's last read */
 #define H5FS_T_FINISH       3u   /* grFinish */
 #define H5FS_T_STATUS       4u   /* grSstStatus; a: the status it returned */
 #define H5FS_T_ISBUSY       5u   /* grSstIsBusy; a: its answer */

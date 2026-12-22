@@ -2626,7 +2626,7 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
   { /* [retro3dfx FIFOSTAT] */
   const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] the swap, timed to the frame's end */
-  h5fs_u64 fsPend = 0; /* [retro3dfx FIFOSTAT] cycles in the swap-pending throttle */
+  h5fs_u64 fsRead = 0; /* [retro3dfx FIFOSTAT] cycles from entry to the throttle's last read of the card */
 #endif /* [retro3dfx FIFOSTAT] */
 
 #ifdef FX_GLIDE_NAPALM
@@ -2765,9 +2765,6 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
    * into SLI) left this spinning forever in exclusive fullscreen. */
   {
     FxU32 swapSpins = 0;
-#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
-    const h5fs_u64 fsP0 = fsT0 ? _grFifoStatTsc() : 0; /* [retro3dfx FIFOSTAT] */
-#endif /* [retro3dfx FIFOSTAT] */
     while(_grBufferNumPending() > _GlideRoot.environment.swapPendingCount) {
       if (++swapSpins > 4000000UL) {
         FxI32 k;
@@ -2779,8 +2776,8 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
       }
     }
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
-    if (fsT0) /* [retro3dfx FIFOSTAT] */
-      fsPend = _grFifoStatTsc() - fsP0; /* [retro3dfx FIFOSTAT] */
+    if (fsT0) /* [retro3dfx FIFOSTAT] the loop always reads the card (_grBufferNumPending): the posted writes are out */
+      fsRead = _grFifoStatTsc() - fsT0; /* [retro3dfx FIFOSTAT] from the swap's entry, as its record's t */
 #endif /* [retro3dfx FIFOSTAT] */
   }
   
@@ -2925,7 +2922,7 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
 
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
   if (fsT0) /* [retro3dfx FIFOSTAT] the frame ends here (the early file write, once, when the window ends) */
-    _grFifoStatSwapEnd(gc, fsT0, fsPend); /* [retro3dfx FIFOSTAT] */
+    _grFifoStatSwapEnd(gc, fsT0, fsRead); /* [retro3dfx FIFOSTAT] */
   } /* [retro3dfx FIFOSTAT] */
 #endif /* [retro3dfx FIFOSTAT] */
   GR_END();

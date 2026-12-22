@@ -53,10 +53,15 @@
 **   - once when the window's last frame ends (inside that grBufferSwap, so
 **     a process that is killed later still leaves its window: the time goes
 **     to the next frame's row, marked H5FS_M_WRITE);
-**   - at every traced grSstWinClose;
-**   - at DLL_PROCESS_DETACH if the trace was never written since, with
-**     WriteFile on the handle opened at the start: no C runtime lock, no
-**     heap - the loader lock is held there.
+**   - at every traced grSstWinClose, and at DLL_PROCESS_DETACH if the trace
+**     was never written since - ONLY while no window copy has been written
+**     whole. Once it has, the file is never rewritten: a rewrite cut short
+**     (the process killed while it flushes) would leave a header naming a
+**     longer file than exists, and the complete window copy would be gone.
+**     What that costs: the rows of the frames after the window (no records
+**     are kept for them) are not in the file.
+**   WriteFile on the handle opened at the start: no C runtime lock, no
+**   heap - the loader lock is held at DLL_PROCESS_DETACH.
 ** A process ended by TerminateProcess gets no DLL_PROCESS_DETACH: only what
 ** was written before survives - which is why the window is written when it
 ** ends.
@@ -95,7 +100,7 @@
 #define FSG_CTRI     0u
 #endif
 /* the build every trace names (run_fifostat.sh checks it) */
-#define FSG_BUILD    "retro3dfx-094l-fifostat h5 glide3x " FSG_TRISETUP " v1"
+#define FSG_BUILD    "retro3dfx-094l-fifostat h5 glide3x " FSG_TRISETUP " v2"
 
 #define FSG_CALIBRATE_MS 50
 #define FSG_ERR_FILE     "fifostat.err"
@@ -117,6 +122,7 @@ static FxI32       fsgFence = 0x10000; /* the fence limit Glide uses */
 static FxU32       fsgMrSeen;          /* _grFifoStatMr already accounted */
 static h5fs_u64    fsgPauseT, fsgPausePos;
 static int         fsgDirty;           /* 0 only when the file holds everything traced (written while paused) */
+static int         fsgWindowSaved;     /* the window's copy was written whole: the file is never rewritten */
 
 typedef BOOL (WINAPI *fsgQpcProc)(LARGE_INTEGER *);
 typedef BOOL (WINAPI *fsgWriteProc)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED);
@@ -375,9 +381,11 @@ _grFifoStatEvEnd(FxU32 type, h5fs_u64 t0, FxU32 a)
 static void fsgWriteFile(FxU32 why, int partial, h5fs_u64 now, h5fs_u64 pos, int processExit);
 
 /* grBufferSwap's end: the swap event, then the frame ends. When that was
- * the window's last frame, the file is written now - once. */
+ * the window's last frame, the file is written now - once. readEnd: the
+ * cycles from the swap's entry (t0) to the return of its swap-pending
+ * throttle's last read of the card - the record's a. */
 void
-_grFifoStatSwapEnd(GrGC *gc, h5fs_u64 t0, h5fs_u64 pendCycles)
+_grFifoStatSwapEnd(GrGC *gc, h5fs_u64 t0, h5fs_u64 readEnd)
 {
   h5fs_state *s = fsgS;
   const h5fs_u64 now = _grFifoStatTsc();
@@ -388,7 +396,7 @@ _grFifoStatSwapEnd(GrGC *gc, h5fs_u64 t0, h5fs_u64 pendCycles)
     return;
   }
   fsgTakeMr(s);
-  h5fs_ev_end(s, H5FS_T_SWAP, t0, now, h5fs_sat32(pendCycles));
+  h5fs_ev_end(s, H5FS_T_SWAP, t0, now, h5fs_sat32(readEnd));
   pos = h5fs_pos(s, fsgOff(gc));
   if (h5fs_frame_end(s, now, pos)) {
     fsgWriteFile(H5FS_H_AT_WINDOW, 0, now, pos, 0);
@@ -428,9 +436,16 @@ fsgWriteFile(FxU32 why, int partial, h5fs_u64 now, h5fs_u64 pos, int processExit
     fsgFail("the trace could not be written - IT IS INCOMPLETE OR LOST", err, processExit);
     return;
   }
-  if (fsgEof)
-    fsgEof(fsgFile);
-  FlushFileBuffers(fsgFile);
+  if (fsgEof && !fsgEof(fsgFile)) {
+    fsgFail("the trace's end could not be set - IT MAY BE TORN", GetLastError(), processExit);
+    return;
+  }
+  if (!FlushFileBuffers(fsgFile)) {
+    fsgFail("the trace could not be flushed - IT MAY BE INCOMPLETE", GetLastError(), processExit);
+    return;
+  }
+  if (why == H5FS_H_AT_WINDOW && fsgLive.window_done)
+    fsgWindowSaved = 1;                 /* whole and flushed: never rewritten (see THE FILE above) */
   if (!_grFifoStatOn)
     fsgDirty = 0;                       /* a write while tracing (the window's end) is out of date at once */
 }
@@ -643,7 +658,7 @@ _grFifoStatClose(GrGC *gc, int reopen)
   now = _grFifoStatTsc();
   h5fs_mark(&fsgLive, H5FS_T_CLOSE, now);
   fsgPause(gc, now);
-  if (!reopen)
+  if (!reopen && !fsgWindowSaved)
     fsgWriteFile(H5FS_H_AT_CLOSE, 1, fsgPauseT, fsgPausePos, 0);
 }
 
@@ -657,7 +672,7 @@ _grFifoStatDetach(int processExit)
     return;
   if (_grFifoStatOn && _grFifoStatGC)
     fsgPause(_grFifoStatGC, _grFifoStatTsc());
-  if (fsgDirty || fsgMeta.writes == 0)
+  if (!fsgWindowSaved && (fsgDirty || fsgMeta.writes == 0))
     fsgWriteFile(H5FS_H_AT_DETACH, 1, fsgPauseT, fsgPausePos, processExit);
   CloseHandle(fsgFile);
   fsgFile = INVALID_HANDLE_VALUE;

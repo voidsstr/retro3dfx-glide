@@ -3431,7 +3431,7 @@ void _grFifoStatRoomWait(GrGC *gc, h5fs_u64 t0, FxU32 polls, int wedge); /* [ret
 void _grFifoStatWrap(GrGC *gc, FxU32 jumpBytes); /* [retro3dfx FIFOSTAT] */
 h5fs_u64 _grFifoStatEvBegin(void); /* [retro3dfx FIFOSTAT] */
 void _grFifoStatEvEnd(FxU32 type, h5fs_u64 t0, FxU32 a); /* [retro3dfx FIFOSTAT] */
-void _grFifoStatSwapEnd(GrGC *gc, h5fs_u64 t0, h5fs_u64 pendCycles); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatSwapEnd(GrGC *gc, h5fs_u64 t0, h5fs_u64 readEnd); /* [retro3dfx FIFOSTAT] */
 void _grFifoStatOpen(GrGC *gc); /* [retro3dfx FIFOSTAT] */
 void _grFifoStatClose(GrGC *gc, int reopen); /* [retro3dfx FIFOSTAT] */
 void _grFifoStatDetach(int processExit); /* [retro3dfx FIFOSTAT] */
