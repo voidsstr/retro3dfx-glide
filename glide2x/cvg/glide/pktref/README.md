@@ -66,8 +66,16 @@ Exit status: 0 when everything ran. 2 on bad input, with `fork_pktref: line N: .
     word 0x12003cc3
     word 0x41200000
     ...
-    makeroom 52
     done 1 words=16 room=1048512
+
+That is the start of `examples/colour.out`. In `examples/split.out` the room runs
+out in the middle of a fan, and Glide asks for more before the next packet:
+
+    word 0x3f800000
+    makeroom 36
+    word 0x12401493
+    ...
+    done 2 words=22 room=4060
 
 | line | meaning |
 |---|---|
