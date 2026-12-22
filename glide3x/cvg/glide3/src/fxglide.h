@@ -1448,7 +1448,7 @@ struct _GlideRoot_s {
     FxI32  swapInterval;        /* swapinterval override        */
     FxI32  swFifoLWM;
     FxU32  snapshot;            /* register trace snapshot      */
-    FxBool disableDitherSub;    /* Turn off dither subtraction? */
+    FxI32  ditherPolicy;        /* [retro3dfx voodoo2] v2dither.h V2DITHER_* */
     FxBool texLodDither;        /* Always do lod-dithering      */
     FxI32  swapPendingCount;    /* pending buffer swap count    */
 
