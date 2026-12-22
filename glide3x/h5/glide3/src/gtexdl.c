@@ -1991,6 +1991,10 @@ GR_EXT_ENTRY(grTexDownloadMipMapLevelPartialRowExt,
          * a lost context still gets the null table's routine. Even max_s and
          * other formats keep their column - h5partialrow.h. */
         widthSel = (FxU32) h5PartialRowWidthSel(formatSel, widthSel, (unsigned long) max_s);
+        /* [retro3dfx PARTIALROW-32BIT] H9: a 32-bit row of two dwords goes
+         * to column 2, not to _grTexDownload_Default_32_1, which sent its
+         * first dword only - h5partialrow.h. */
+        widthSel = (FxU32) h5PartialRow32WidthSel(formatSel, widthSel, (unsigned long) max_s);
 
         /* [retro3dfx PARTIALROW-TEXBYTES] count the dwords handed to the
          * download routine, as grTexDownloadMipmapLevelPartial does: in the

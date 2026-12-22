@@ -53,4 +53,42 @@ h5PartialRowWidthSel(unsigned long formatSel, unsigned long widthSel,
   return widthSel;
 }
 
+/*
+** [retro3dfx PARTIALROW-32BIT] H9 (voodoo-cleanroom README 16.1): which
+** download routine a 32-bit partial row of two dwords uses.
+**
+** For an uncompressed level grTexDownloadMipMapLevelPartialRowExt aligns
+** min_s down to 64 bits (an even texel at 32 bpp), rounds a width above one
+** texel up to an even count, and still picks the column as width >> 1. A
+** 32-bit row that is two texels wide after the alignment - two texels at an
+** even s, or ONE texel at an odd s (aligned down to s - 1) - therefore went
+** to column 1, and column 1 of the 32-bit row is _grTexDownload_Default_32_1
+** in every table (C, 3DNow!, MMX, SSE2): ONE dword a row. The second texel
+** was never sent - for an odd-s single texel, the very texel the caller
+** changed - and stayed stale in texture memory. Our MesaFX ICD sends every
+** sub-rectangle narrower than its level this way, a row a call (fxtexman.c
+** fxTMReloadSubRect): Quake II's dynamic lightmaps at 32 bpp.
+**
+** The rule: a 32-bit row of two dwords goes to column 2, the routine the
+** whole-level download (grTexDownloadMipmapLevelPartial: widthSel = width at
+** 32 bpp) sends a level two texels wide with - _grTexDownload_Default_32_WideS
+** in the C table, _grTexDownload_3DNow_MMX or _grTexDownload_MMX in the asm
+** build's (two dwords a step, so one step): ONE packet-5 of two dwords at the
+** address column 1 used. Still a column of the table, so a lost context gets
+** the null table's routine. Every other row keeps its column: one dword (an
+** even-s single texel) stays in column 1, four or more dwords were already in
+** columns 2..4, and 8/16-bit and compressed rows (formatSel != 3) are not
+** touched. A 32-bit row is never an odd count above one: the width is rounded
+** up to even and only clamped to an even distance from an even min_s
+** (tests/native/test_h5_partialrow_32bit.c, exhaustive).
+*/
+static __inline unsigned long
+h5PartialRow32WidthSel(unsigned long formatSel, unsigned long widthSel,
+                       unsigned long max_s)
+{
+  if (formatSel == 3 && max_s == 2)
+    return 2;
+  return widthSel;
+}
+
 #endif /* H5PARTIALROW_H */
