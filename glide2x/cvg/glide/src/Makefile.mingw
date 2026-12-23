@@ -106,7 +106,19 @@ CDEFS = -D__WIN32__ -DDIRECTX -DFX_DLL_ENABLE -D__3Dfx_PCI_CFG__
 CDEFS += -UWINNT
 
 # general
-CDEFS += -DGLIDE_HW_TRI_SETUP=1 -DGLIDE_PACKED_RGB=1 -DGLIDE_TRI_CULLING=1 -DGLIDE_DEFAULT_GAMMA=1.3f -DGLIDE_LIB=1
+# [retro3dfx voodoo2] GLIDE_PACKED_RGB=0: send the iterated colour and alpha to
+# the setup unit as the application's floats, as 3dfx's own Glide 2 3.02.02
+# (2.56.00.0459) does. Measured 2026-12-22 on .243 (Voodoo 2) with the v2iter
+# black-box test (retro-agent voodoo-cleanroom/voodoo2/results/iter1222):
+# 3dfx's frames keep a vertex colour's fraction - a dither-off gradient that
+# starts at 32 + k/32 steps where one starting at exactly 32 + k/32 would - and
+# equal its own Glide 3 (and ours, built with GLIDE_PACKED_RGB=0) in every
+# frame, under every x87 control word tried. The packed path (=1) builds
+# one ARGB word per vertex: R, G and A cut to whole numbers (+2^15 bias, bits
+# 8-15), B rounded by the FPU's rounding mode (+2^23 bias, bits 0-7), and
+# 255.5 and up wrapping B to 0. That put Quake II's vertex-lit models and
+# particles one 565 step low in red and green against 3dfx's DLL.
+CDEFS += -DGLIDE_HW_TRI_SETUP=1 -DGLIDE_PACKED_RGB=0 -DGLIDE_TRI_CULLING=1 -DGLIDE_DEFAULT_GAMMA=1.3f -DGLIDE_LIB=1
 #CDEFS += -DGLIDE3 -DGLIDE3_ALPHA -DGLIDE3_SCALER
 
 # special sli buffer clears
@@ -151,6 +163,16 @@ endif
 # then those of plain asm in 86Box too, whose setup rounds by slot order on a tie)
 ifeq ($(V2_TRICONT),3)
 CDEFS += -DGLIDE_TRI_CONT=1 -DGLIDE_TRI_CONT_NOTIE=1
+endif
+# [retro3dfx voodoo2] GLIDE_UNPACKED_PROCS=1 (default; make V2_UNPACKPROCS=0 for the one generic
+# proc of fork 3184842): with GLIDE_PACKED_RGB=0, a triangle with iterated RGB, or RGB and alpha,
+# gets its own setup proc, which writes those words to the fifo straight from the vertex
+# (xdraw2.inc GLIDE_UNPACK_RGB) instead of walking their data-list entries. What reaches the
+# chip is the same words in the same order.
+ifeq ($(V2_UNPACKPROCS),0)
+CDEFS += -DGLIDE_UNPACKED_PROCS=0
+else
+CDEFS += -DGLIDE_UNPACKED_PROCS=1
 endif
 else
 CDEFS += -DGLIDE_USE_C_TRISETUP=1

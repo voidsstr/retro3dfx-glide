@@ -1257,6 +1257,35 @@
     add	    fifo, 4
 %ENDIF ; GLIDE_PACK_RGB
 
+%IF GLIDE_UNPACK_RGB
+    ;; [retro3dfx voodoo2] unpacked colour (GLIDE_PACKED_RGB=0 with GLIDE_UNPACKED_PROCS):
+    ;; on these triangles the data list starts R, G, B (and A) - _grRebuildDataList puts
+    ;; them first whenever the packet's mask has them - so their words go to the fifo
+    ;; straight from the vertex, the application's floats unchanged, and the walk below
+    ;; starts past those entries instead of looping over them.
+    mov	    eax, [vertex + r]			; R
+    mov	    packCol, [vertex + g]		; G
+
+    GR_FIFO_WRITE fifo, 0, eax			; PCI write R
+    GR_FIFO_WRITE fifo, 4, packCol		; PCI write G
+
+    mov	    eax, [vertex + b]			; B
+%IF GLIDE_UNPACK_ALPHA
+    mov	    packCol, [vertex + a]		; A
+
+    GR_FIFO_WRITE fifo, 8, eax			; PCI write B
+    GR_FIFO_WRITE fifo, 12, packCol		; PCI write A
+
+    add	    dlp, 16				; past the R G B A dataList entries
+    add	    fifo, 16
+%ELSE ; !GLIDE_UNPACK_ALPHA
+    GR_FIFO_WRITE fifo, 8, eax			; PCI write B
+    add	    dlp, 12				; past the R G B dataList entries
+
+    add	    fifo, 12
+%ENDIF ; !GLIDE_UNPACK_ALPHA
+%ENDIF ; GLIDE_UNPACK_RGB
+
 %IF GLIDE_TRI_CONT
     ;; this vertex's record - the slot it lands in: vOffset 4 8 12 = s0 s1 s2
     mov     esi, [v2tc_s - 4 + vOffset]	; (esi is free until .__nextVertex reloads gc)
@@ -1264,13 +1293,15 @@
     mov     edi, [vertex + y]		; packCol is in the fifo already
     mov     [esi + 0], eax
     mov     [esi + 4], edi
-  %IF GLIDE_PACK_RGB
+  %IF GLIDE_PACK_RGB || GLIDE_UNPACK_RGB
+    ;; the colour words the walk below does not record (unpacked: they are the data list's
+    ;; first entries, so the record keeps the generic layout .__tcCmpVtx compares against)
     mov     eax, [vertex + r]
     mov     edi, [vertex + g]
     mov     [esi + 8], eax
     mov     [esi + 12], edi
     mov     eax, [vertex + b]
-    %IF GLIDE_PACK_ALPHA
+    %IF GLIDE_PACK_ALPHA || GLIDE_UNPACK_ALPHA
     mov     edi, [vertex + a]
     mov     [esi + 16], eax
     mov     [esi + 20], edi

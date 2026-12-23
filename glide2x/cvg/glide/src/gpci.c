@@ -256,14 +256,15 @@
 #include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 #include "v2prof.h"   /* [retro3dfx voodoo2] FX_V2_PROF sampling profiler */
 #include "v2tgt.h"    /* [retro3dfx voodoo2] FX_V2_TGT timer-call count */
+#include "v2dither.h" /* [retro3dfx voodoo2] grDitherMode's policy */
 
 #if GLIDE_DISPATCH_SETUP 
 /* Collection of all of the known procs for a given system */
-#if GLIDE_PACKED_RGB
+#if GLIDE_COLOR_PROCS
 static GrTriSetupProc _triSetupProcs[][3][2] =
-#else /* !GLIDE_PACKED_RGB */
+#else /* !GLIDE_COLOR_PROCS */
 static GrTriSetupProc _triSetupProcs[][1][2] =
-#endif /* !GLIDE_PACKED_RGB */
+#endif /* !GLIDE_COLOR_PROCS */
 {
   /* Default Procs */
   {
@@ -271,6 +272,10 @@ static GrTriSetupProc _triSetupProcs[][1][2] =
 #if GLIDE_PACKED_RGB
    ,{_trisetup_rgb, _trisetup_cull_rgb},
     {_trisetup_argb, _trisetup_cull_argb}
+#elif GLIDE_UNPACKED_PROCS
+    /* [retro3dfx voodoo2] unpacked colour: R G B, then R G B A, sent from the vertex */
+   ,{_trisetup_urgb, _trisetup_cull_urgb},
+    {_trisetup_uargb, _trisetup_cull_uargb}
 #endif /* GLIDE_PACKED_RGB */
   },
 #if GL_AMD3D
@@ -280,6 +285,10 @@ static GrTriSetupProc _triSetupProcs[][1][2] =
 #if GLIDE_PACKED_RGB
    ,{_trisetup_rgb_3DNow, _trisetup_cull_rgb_3DNow},
     {_trisetup_argb_3DNow, _trisetup_cull_argb_3DNow}
+#elif GLIDE_UNPACKED_PROCS
+    /* the 3DNow! path has no unpacked procs: colour triangles take its generic loop */
+   ,{_trisetup_3DNow, _trisetup_cull_3DNow},
+    {_trisetup_3DNow, _trisetup_cull_3DNow}
 #endif /* GLIDE_PACKED_RGB */
   },
 #endif /* GL_AMD3D */
@@ -787,18 +796,12 @@ _GlideInitEnvironment(void)
     
     _GlideRoot.environment.snapshot          = GLIDE_GETENV("FX_SNAPSHOT", 0);
 
-    /* set default to disable alpha dither subtraction */
-    switch(GLIDE_GETENV("SSTH3_ALPHADITHERMODE", 1L)) {
-    default:
-    case 1: /* Or Automatic? */
-    case 2:
-      _GlideRoot.environment.disableDitherSub = FXTRUE;
-      break;
-    case 3:
-      _GlideRoot.environment.disableDitherSub = FXFALSE;
-      break;
-    }  
-    GDBG_INFO(80,"  disableDitherSub: %d\n",_GlideRoot.environment.disableDitherSub);  
+    /* [retro3dfx voodoo2] unset, grDitherMode does what the application asks - 4x4 with alpha
+    ** dither subtraction, 2x2 without - as 3dfx's 3.02.02 measurably does (v2dither.h; until
+    ** 2026-12-22 the default forced 2x2 without subtraction). 3 still forces 4x4 with
+    ** subtraction and any other value 2x2 without. */
+    _GlideRoot.environment.ditherPolicy = v2dither_policy_g2(GETENV("SSTH3_ALPHADITHERMODE"));
+    GDBG_INFO(80,"      ditherPolicy: %d\n",_GlideRoot.environment.ditherPolicy);
     
     GDBG_INFO(80,"    triBoundsCheck: %d\n",_GlideRoot.environment.triBoundsCheck);
     GDBG_INFO(80,"      swapInterval: %d\n",_GlideRoot.environment.swapInterval);
@@ -806,7 +809,7 @@ _GlideInitEnvironment(void)
     GDBG_INFO(80,"     shamelessPlug: %d\n",_GlideRoot.environment.shamelessPlug);
     /*GDBG_INFO(80,"               cpu: %d\n",_GlideRoot.CPUType);*/
     GDBG_INFO(80,"          snapshot: %d\n",_GlideRoot.environment.snapshot);
-    GDBG_INFO(80,"  disableDitherSub: %d\n",_GlideRoot.environment.disableDitherSub);
+    GDBG_INFO(80,"      ditherPolicy: %d\n",_GlideRoot.environment.ditherPolicy);
   }
 
   /* constant pool */

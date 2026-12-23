@@ -238,6 +238,7 @@
 #include "v2trace.h"  /* [retro3dfx voodoo2] FX_V2_TRACE flight recorder */
 #include "v2prof.h"   /* [retro3dfx voodoo2] FX_V2_PROF sampling profiler */
 #include "v2tgt.h"    /* [retro3dfx voodoo2] FX_V2_TGT timer-call count */
+#include "v2dither.h" /* [retro3dfx voodoo2] grDitherMode's policy */
 
 #if GLIDE3
 #define kRevisionOffset 0x00UL
@@ -780,19 +781,18 @@ _GlideInitEnvironment(void)
 
     _GlideRoot.environment.snapshot          = GLIDE_GETENV("FX_SNAPSHOT", 0);
 
-    /* set default to disable alpha dither subtraction */
-    if ((envStr = GETENV("FX_GLIDE_NO_DITHER_SUB")) == NULL) {
-      _GlideRoot.environment.disableDitherSub = FXTRUE;
-    } else {
-      _GlideRoot.environment.disableDitherSub = (atol(envStr) != 0);
-    }
+    /* [retro3dfx voodoo2] unset, grDitherMode does what the application asks - 4x4 with alpha
+    ** dither subtraction, 2x2 without - as 3dfx's 3.02.02 measurably does (v2dither.h; until
+    ** 2026-12-22 the default forced 2x2 without subtraction). Non-zero still forces 2x2
+    ** without subtraction and 0 forces 4x4 with it. */
+    _GlideRoot.environment.ditherPolicy = v2dither_policy_g3(GETENV("FX_GLIDE_NO_DITHER_SUB"));
 
     GDBG_INFO(80,"    triBoundsCheck: %d\n",_GlideRoot.environment.triBoundsCheck);
     GDBG_INFO(80,"      swapInterval: %d\n",_GlideRoot.environment.swapInterval);
     GDBG_INFO(80,"          noSplash: %d\n",_GlideRoot.environment.noSplash);
     GDBG_INFO(80,"     shamelessPlug: %d\n",_GlideRoot.environment.shamelessPlug);
     GDBG_INFO(80,"          snapshot: %d\n",_GlideRoot.environment.snapshot);
-    GDBG_INFO(80,"  disableDitherSub: %d\n",_GlideRoot.environment.disableDitherSub);
+    GDBG_INFO(80,"      ditherPolicy: %d\n",_GlideRoot.environment.ditherPolicy);
     GDBG_INFO(80," swapPendingCount : %d\n",_GlideRoot.environment.swapPendingCount);
   }
 

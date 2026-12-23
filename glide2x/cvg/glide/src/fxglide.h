@@ -533,7 +533,16 @@ void v2fs_lost(void);
 void v2fs_report(const char *why);
 #endif
 typedef GrTriSetupProc GrTriSetupProcVector[2];
-#if GLIDE_PACKED_RGB
+/* [retro3dfx voodoo2] GLIDE_COLOR_PROCS: the arch vector has the colour-specialised procs as
+ * well as the generic one - the packed ones (GLIDE_PACKED_RGB), or, with GLIDE_PACKED_RGB=0,
+ * the unpacked ones (GLIDE_UNPACKED_PROCS, xdraw2.asm _trisetup[_cull]_urgb/_uargb), which send
+ * the vertex's R, G, B (and A) floats without walking their data-list entries. */
+#if GLIDE_PACKED_RGB || GLIDE_UNPACKED_PROCS
+#define GLIDE_COLOR_PROCS 1
+#else
+#define GLIDE_COLOR_PROCS 0
+#endif
+#if GLIDE_COLOR_PROCS
 typedef GrTriSetupProcVector GrTriSetupProcArchVector[3];
 #else
 typedef GrTriSetupProcVector GrTriSetupProcArchVector[1];
@@ -550,6 +559,11 @@ extern FxI32 FX_CALL _trisetup_rgb(const void*, const void*, const void*);
 extern FxI32 FX_CALL _trisetup_cull_rgb(const void*, const void*, const void*);
 extern FxI32 FX_CALL _trisetup_argb(const void*, const void*, const void*);
 extern FxI32 FX_CALL _trisetup_cull_argb(const void*, const void*, const void*);
+#elif GLIDE_UNPACKED_PROCS
+extern FxI32 FX_CALL _trisetup_urgb(const void*, const void*, const void*);
+extern FxI32 FX_CALL _trisetup_cull_urgb(const void*, const void*, const void*);
+extern FxI32 FX_CALL _trisetup_uargb(const void*, const void*, const void*);
+extern FxI32 FX_CALL _trisetup_cull_uargb(const void*, const void*, const void*);
 #endif /* GLIDE_PACKED_RBG */
 
 #if GL_AMD3D
@@ -898,7 +912,7 @@ struct _GlideRoot_s {
     FxI32  swapInterval;        /* swapinterval override        */
     FxI32  swFifoLWM;
     FxU32  snapshot;            /* register trace snapshot      */
-    FxBool disableDitherSub;    /* Turn off dither subtraction? */
+    FxI32  ditherPolicy;        /* [retro3dfx voodoo2] v2dither.h V2DITHER_* */
     FxBool texLodDither;        /* Always do lod-dithering      */
 
     /* Force alternate buffer strategy */
@@ -1016,10 +1030,10 @@ void _grMipMapInit(void);
 
 #if GLIDE_DISPATCH_SETUP
 #define TRISETUP_NORGB (*_GlideRoot.deviceArchProcs.curTriProcs + 0)
-#if GLIDE_PACKED_RGB
+#if GLIDE_COLOR_PROCS
 #define TRISETUP_RGB   (*_GlideRoot.deviceArchProcs.curTriProcs + 1)
 #define TRISETUP_ARGB  (*_GlideRoot.deviceArchProcs.curTriProcs + 2)
-#endif /* !GLIDE_PACKED_RGB */
+#endif /* GLIDE_COLOR_PROCS */
 #define PROC_SELECT_TRISETUP(__procVector, __cullMode) (__procVector)[(__cullMode) != GR_CULL_DISABLE]
 #define TRISETUP (*gc->curArchProcs.triSetupProc)
 #else /* !GLIDE_DISPATCH_SETUP */

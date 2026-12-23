@@ -351,6 +351,14 @@
 #include "v2prof.h"   /* [retro3dfx voodoo2] FX_V2_PROF sampling profiler */
 #define V2TGT_IMPL    /* [retro3dfx voodoo2] FX_V2_TGT lives in this file */
 #include "v2tgt.h"    /* [retro3dfx voodoo2] FX_V2_TGT timer-call count */
+#include "v2dither.h" /* [retro3dfx voodoo2] grDitherMode's policy */
+/* v2dither.h spells cvgdefs.h's dither bits and glide.h's dither modes out: they must agree */
+typedef char v2dither_matches_cvgdefs[(V2DITHER_EN == SST_ENDITHER &&
+                                       V2DITHER_2x2 == SST_DITHER2x2 &&
+                                       V2DITHER_SUB == SST_ENDITHERSUBTRACT &&
+                                       V2DITHER_MODE_DISABLE == GR_DITHER_DISABLE &&
+                                       V2DITHER_MODE_2x2 == GR_DITHER_2x2 &&
+                                       V2DITHER_MODE_4x4 == GR_DITHER_4x4) ? 1 : -1];
 
 #if defined(_WIN32) || defined(__WIN32__)
 static int
@@ -1830,27 +1838,11 @@ GR_STATE_ENTRY(grDitherMode, void, (GrDitherMode_t mode))
   GR_BEGIN_NOFIFOCHECK("_grDitherMode", 85);
   GDBG_INFO_MORE(gc->myLevel, "(%d)\n", mode);
 
-  fbzMode = gc->state.fbi_config.fbzMode;
-  fbzMode &= ~(SST_ENDITHER | SST_DITHER2x2 | SST_ENDITHERSUBTRACT);
-
-  switch (mode) {
-  case GR_DITHER_DISABLE:
-    /* alpha dither subtract should be disabled */
-    break;
-
-  case GR_DITHER_2x2:
-  case GR_DITHER_4x4:
-    /* force 4x4 dither with alpha dither subtraction */
-    fbzMode |= (SST_ENDITHER | SST_ENDITHERSUBTRACT);
-
-    /* disable alpha blending dither subtraction according to user request */
-    if (_GlideRoot.environment.disableDitherSub == FXTRUE) {
-      /* without alpha dither subtraction, 2x2 dither looks better */
-      fbzMode |= SST_DITHER2x2;
-      fbzMode &= ~(SST_ENDITHERSUBTRACT);
-    }
-    break;
-  }
+  /* [retro3dfx voodoo2] the dither bits as 3dfx's 3.02.02 writes them - 4x4 with alpha dither
+  ** subtraction, 2x2 without, DISABLE neither - unless SSTH3_ALPHADITHERMODE (Glide 2) or
+  ** FX_GLIDE_NO_DITHER_SUB (Glide 3) forces one mode: v2dither.h has the measurement */
+  fbzMode = (FxU32)v2dither_fbz(gc->state.fbi_config.fbzMode,
+                                _GlideRoot.environment.ditherPolicy, (int)mode);
 
   gc->state.fbi_config.fbzMode = fbzMode;
 

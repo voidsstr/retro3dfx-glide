@@ -77,6 +77,15 @@ extrn   _FifoMakeRoom, 12
 %ifndef GLIDE_TRI_CONT_NOTIE
 %define GLIDE_TRI_CONT_NOTIE 0
 %endif
+;; [retro3dfx voodoo2] GLIDE_UNPACKED_PROCS=1 (the default of Makefile.mingw's asm build when
+;; GLIDE_PACKED_RGB=0; make V2_UNPACKPROCS=0 turns it off): triangles with iterated RGB, or
+;; RGB and alpha, get their own procs, which send those words straight from the vertex
+;; (xdraw2.inc GLIDE_UNPACK_RGB) instead of the generic data-list walk
+%ifndef GLIDE_UNPACKED_PROCS
+%define GLIDE_UNPACKED_PROCS 0
+%endif
+%define GLIDE_UNPACK_RGB	0
+%define GLIDE_UNPACK_ALPHA	0
 
 %MACRO GR_FIFO_WRITE 3
     mov     [%1 + %2], %3
@@ -243,3 +252,87 @@ PROC_TYPE _trisetup_argb
 endp
 
 %ENDIF ; GLIDE_PACKED_RGB
+
+%IF !GLIDE_PACKED_RGB && GLIDE_UNPACKED_PROCS
+%ifndef GL_AMD3D
+;; [retro3dfx voodoo2] the unpacked colour procs (GLIDE_UNPACKED_PROCS): gpci.c's table puts them
+;; where the packed build has _trisetup[_cull]_rgb/_argb. The 3DNow! build has none (its table
+;; keeps the generic procs there): only the plain x86 path of xdraw2.inc knows GLIDE_UNPACK_RGB.
+
+            ALIGN 32
+PROC_TYPE _trisetup_cull_urgb
+
+%define GLIDE_CULLING	    1
+%define GLIDE_PACK_RGB	    0
+%define GLIDE_PACK_ALPHA    0
+%define GLIDE_UNPACK_RGB    1
+%define GLIDE_UNPACK_ALPHA  0
+%define GLIDE_GENERIC_SETUP 0
+%INCLUDE "xdraw2.inc"
+%undef GLIDE_GENERIC_SETUP
+%define GLIDE_UNPACK_ALPHA  0
+%define GLIDE_UNPACK_RGB    0
+%undef GLIDE_PACK_ALPHA
+%undef GLIDE_PACK_RGB
+%undef GLIDE_CULLING
+
+endp
+
+            ALIGN 32
+PROC_TYPE _trisetup_cull_uargb
+
+%define GLIDE_CULLING	    1
+%define GLIDE_PACK_RGB	    0
+%define GLIDE_PACK_ALPHA    0
+%define GLIDE_UNPACK_RGB    1
+%define GLIDE_UNPACK_ALPHA  1
+%define GLIDE_GENERIC_SETUP 0
+%INCLUDE "xdraw2.inc"
+%undef GLIDE_GENERIC_SETUP
+%define GLIDE_UNPACK_ALPHA  0
+%define GLIDE_UNPACK_RGB    0
+%undef GLIDE_PACK_ALPHA
+%undef GLIDE_PACK_RGB
+%undef GLIDE_CULLING
+
+endp
+
+            ALIGN 32
+PROC_TYPE _trisetup_urgb
+
+%define GLIDE_CULLING	    0
+%define GLIDE_PACK_RGB	    0
+%define GLIDE_PACK_ALPHA    0
+%define GLIDE_UNPACK_RGB    1
+%define GLIDE_UNPACK_ALPHA  0
+%define GLIDE_GENERIC_SETUP 0
+%INCLUDE "xdraw2.inc"
+%undef GLIDE_GENERIC_SETUP
+%define GLIDE_UNPACK_ALPHA  0
+%define GLIDE_UNPACK_RGB    0
+%undef GLIDE_PACK_ALPHA
+%undef GLIDE_PACK_RGB
+%undef GLIDE_CULLING
+
+endp
+
+            ALIGN 32
+PROC_TYPE _trisetup_uargb
+
+%define GLIDE_CULLING	    0
+%define GLIDE_PACK_RGB	    0
+%define GLIDE_PACK_ALPHA    0
+%define GLIDE_UNPACK_RGB    1
+%define GLIDE_UNPACK_ALPHA  1
+%define GLIDE_GENERIC_SETUP 0
+%INCLUDE "xdraw2.inc"
+%undef GLIDE_GENERIC_SETUP
+%define GLIDE_UNPACK_ALPHA  0
+%define GLIDE_UNPACK_RGB    0
+%undef GLIDE_PACK_ALPHA
+%undef GLIDE_PACK_RGB
+%undef GLIDE_CULLING
+
+endp
+%endif ; !GL_AMD3D
+%ENDIF ; !GLIDE_PACKED_RGB && GLIDE_UNPACKED_PROCS
