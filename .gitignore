@@ -8,3 +8,10 @@ fxbldno.h
 glide3x.def
 libglide3x.dll.a
 swlibs
+# [retro3dfx voodoo2] what voodoo-cleanroom/voodoo2/build-v2.sh writes besides the DLLs:
+# windres output, the --output-def list and its underscore-alias copy (a build that
+# leaves them untracked reads as "+uncommitted" in BUILD.txt)
+/glide2x/cvg/glide/src/glide.res
+/glide3x/cvg/glide3/src/glide.res
+/glide2x/cvg/lib/glide2x.def
+*_us.def
