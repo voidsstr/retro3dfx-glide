@@ -698,6 +698,10 @@ extern volatile FxU32 sst1InitWedged;
 FxU32 sst1InitSpinLimit(void);
 void sst1InitNoteWedged(const char *where, FxU32 status, FxU32 spins);
 void sst1InitClearWedged(void);
+/* [retro3dfx voodoo2] WP8: the CMDFIFO mode (fbiInit7 bits 8-10) this code
+ * last wrote for a board, 0 before the first write (init/util.c) */
+void sst1InitNoteCmdFifoMode(FxU32 *sstbase, FxU32 fbiInit7);
+FxU32 sst1InitCmdFifoMode(FxU32 *sstbase);
 void sst1InitClearBoardInfo(void);
 FX_ENTRY FxBool FX_CALL sst1InitCaching(FxU32* sstBase, FxBool enableP);
 FX_ENTRY FxBool FX_CALL sst1InitCachingAMD(FxU32* sstBase, FxBool enableP, FxBool hasP2MTRR);

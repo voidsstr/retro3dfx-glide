@@ -655,6 +655,53 @@ FX_EXPORT FxU32 FX_CSTYLE sst1InitRead32(FxU32 *addr)
     return GET(addr);
 }
 
+/* [retro3dfx voodoo2] WP8 review: the CMDFIFO mode this code last wrote into
+ * each board's fbiInit7 - bit 8 (CMDFIFO on), bit 9 (the stream held in
+ * offscreen memory) and bit 10 (hole counting off), as written; 0 before the
+ * first write. fxV2XGetTransport (glide/src/gsst.c) asks for it: mglx writes a
+ * packet's vertex words first and its header last, which is legal only where
+ * the chip counts holes in a CMDFIFO held in memory (spec 11.3.1.2) - bits 8
+ * and 9 set, 10 clear. SSTV2_CMDFIFO_NOHOLES sets bit 10. SSTV2_CMDFIFO_DIRECT
+ * clears bit 9, and the stream then runs out of the internal FIFOs only (spec
+ * 5.59), where the spec describes no hole counting: an inference from the
+ * spec, not observed on a card, and refusing costs only mglx's packet path.
+ *
+ * It records what was written, not a read of the chip. Every write of fbiInit7
+ * in this code notes its value, except the LFB lock's: sst1InitLfbLockDirect
+ * clears bit 9 for the length of a lock and sst1InitLfbUnlockDirect sets it
+ * again - even where sst1InitCmdFifoDirect left it clear, so after one lock the
+ * chip no longer shows SSTV2_CMDFIFO_DIRECT. The transport's user writes
+ * nothing under a lock. Kept per board: sst1InitCmdFifo programs an SLI slave
+ * in the same call, and the slave keeps its own record. */
+static FxU32 sst1InitCmdFifoModes[SST1INIT_MAX_BOARDS];
+
+static int sst1InitCmdFifoBoard(FxU32 *sstbase)
+{
+    FxU32 n;
+
+    if(sstbase)
+        for(n = 0; n < boardsInSystem && n < SST1INIT_MAX_BOARDS; n++)
+            if((FxU32 *) sst1BoardInfo[n].virtAddr[0] == sstbase)
+                return (int) n;
+    return -1;
+}
+
+void sst1InitNoteCmdFifoMode(FxU32 *sstbase, FxU32 fbiInit7)
+{
+    const int n = sst1InitCmdFifoBoard(sstbase);
+
+    if(n >= 0)
+        sst1InitCmdFifoModes[n] = fbiInit7 &
+          (SST_EN_CMDFIFO | SST_EN_CMDFIFO_OFFSCREEN | SST_CMDFIFO_DISABLE_HOLES);
+}
+
+FxU32 sst1InitCmdFifoMode(FxU32 *sstbase)
+{
+    const int n = sst1InitCmdFifoBoard(sstbase);
+
+    return (n >= 0) ? sst1InitCmdFifoModes[n] : 0;
+}
+
 /*
 **
 ** sst1InitCmdFifo():
@@ -703,7 +750,9 @@ FX_ENTRY FxBool FX_CALL sst1InitCmdFifo(FxU32 *sstbase, FxBool enable,
 
        // Disable Command Fifo
        INIT_PRINTF(("sst1InitCmdFifo(): Disabling Command Fifo...\n"));
-       ISET(sst->fbiInit7, IGET(sst->fbiInit7) & ~SST_EN_CMDFIFO);
+       fbiInit = IGET(sst->fbiInit7) & ~SST_EN_CMDFIFO;
+       ISET(sst->fbiInit7, fbiInit);
+       sst1InitNoteCmdFifoMode(sstbase, fbiInit);  /* [retro3dfx voodoo2] WP8 */
 
        // Reset graphics core to force disable to take effect...
        ISET(sst->fbiInit0, IGET(sst->fbiInit0) | SST_GRX_RESET |
@@ -716,7 +765,9 @@ FX_ENTRY FxBool FX_CALL sst1InitCmdFifo(FxU32 *sstbase, FxBool enable,
        if(sst1CurrentBoard->sliSlaveVirtAddr) {
           SstRegs *slaveSst = (SstRegs *) sst1CurrentBoard->sliSlaveVirtAddr;
 
-          ISET(slaveSst->fbiInit7, IGET(slaveSst->fbiInit7) & ~SST_EN_CMDFIFO);
+          fbiInit = IGET(slaveSst->fbiInit7) & ~SST_EN_CMDFIFO;
+          ISET(slaveSst->fbiInit7, fbiInit);
+          sst1InitNoteCmdFifoMode((FxU32 *) slaveSst, fbiInit);  /* [retro3dfx voodoo2] WP8 */
           // Reset graphics core to force disable to take effect...
           ISET(slaveSst->fbiInit0, IGET(slaveSst->fbiInit0) | SST_GRX_RESET |
             SST_EN_LFB_MEMFIFO | SST_EN_TEX_MEMFIFO);
@@ -831,6 +882,7 @@ FX_ENTRY FxBool FX_CALL sst1InitCmdFifoDirect(FxU32 *sstbase, FxU32 which,
        (0x10<<SST_CMDFIFO_RDFETCH_THRESH_SHIFT) |
        (127<<SST_CMDFIFO_PCI_TIMEOUT_SHIFT);
     ISET(sst->fbiInit7, fbiInit7);    // turn off the command fifo
+    sst1InitNoteCmdFifoMode(sstbase, fbiInit7);  /* [retro3dfx voodoo2] WP8 */
     sst1InitReturnStatus(sstbase);
 
     // Disable all writes to the PCI fifo while we're setting up CMDFIFO
@@ -854,9 +906,11 @@ FX_ENTRY FxBool FX_CALL sst1InitCmdFifoDirect(FxU32 *sstbase, FxU32 which,
     sst1InitIdle(sstbase);
 
     // Turn on command fifo...
-    ISET(sst->fbiInit7, fbiInit7 | SST_EN_CMDFIFO |
+    fbiInit7 |= SST_EN_CMDFIFO |
       (directExec ? 0 : SST_EN_CMDFIFO_OFFSCREEN) |
-      (disableHoles ? SST_CMDFIFO_DISABLE_HOLES : 0));
+      (disableHoles ? SST_CMDFIFO_DISABLE_HOLES : 0);
+    ISET(sst->fbiInit7, fbiInit7);
+    sst1InitNoteCmdFifoMode(sstbase, fbiInit7);  /* [retro3dfx voodoo2] WP8 */
     // Can't perform sst1InitIdle() here because it will generate
     // writes to the CMDFIFO since the CMDFIFO is now enabled...
     sst1InitReturnStatus(sstbase);

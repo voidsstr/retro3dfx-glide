@@ -2116,6 +2116,7 @@ GR_DDFUNC(_grUpdateParamIndex, void, (void))
 #endif
   
   gc->state.paramIndex = paramIndex;
+  _grV2XSerial++;   /* [retro3dfx voodoo2] fxV2XGetTransport: the parameter set may differ */
 
   _grRebuildDataList();
 #undef FN_NAME
@@ -2283,6 +2284,7 @@ _grUpdateTriPacketHdr(FxU32 paramMask,
     gc->cmdTransportInfo.triPacketHdr &= ~(kSetupCullEnable << SSTCP_PKT3_SMODE_SHIFT);
   }
 #endif /* GLIDE_TRI_CULLING */
+  _grV2XSerial++;   /* [retro3dfx voodoo2] fxV2XGetTransport: paramMask and the headers rewritten */
 }
 #endif /* GLIDE_HW_TRI_SETUP */
 
@@ -2303,6 +2305,7 @@ GR_DDFUNC(_grRebuildDataList, void, (void))
   SstRegs *tmu0;
   SstRegs *tmu1;
   V2TC_FORGET();   /* [retro3dfx voodoo2] a vertex is sent as something else now */
+  _grV2XSerial++;  /* [retro3dfx voodoo2] fxV2XGetTransport: paramMask and the vertex size rebuilt */
 
 #if GLIDE_PACKED_RGB
   FxBool packedRGB = FXFALSE;

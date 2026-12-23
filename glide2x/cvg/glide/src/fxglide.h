@@ -1623,6 +1623,13 @@ extern FxU32 v2tc_gc;
 #define V2TC_FORGET() ((void)0)
 #endif
 
+/* [retro3dfx voodoo2] fxV2XGetTransport's state serial (gsst.c): bumped by
+ * everything that rebuilds the packet-3 layout, the vertex size or the
+ * cull/strip header - _grUpdateParamIndex, _grRebuildDataList and
+ * _grUpdateTriPacketHdr (gglide.c) - so a client that writes its own packets
+ * knows to re-read them. */
+extern FxU32 _grV2XSerial;
+
 #if USE_PACKET_FIFO
 
 /* CVG has a problem when using the chipfield to address multiple
