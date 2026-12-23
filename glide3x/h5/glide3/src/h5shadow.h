@@ -36,12 +36,14 @@
 ** open (logged). FX_GLIDE_SHADOWFIFO_ALIAS=0 maps a plain ring instead.
 **
 ** THE SWITCH (read once per process):
-**   FX_GLIDE_SHADOWFIFO        unset/0 off (direct mode, the card stores of
+**   FX_GLIDE_SHADOWFIFO        unset, empty or 0 in any spelling (0, 00,
+**                              0x0) off (direct mode, the card stores of
 **                              094k); 2 shadow (copies at sync points and
 **                              the cap); 3 shadow + a drain at every packet
 **                              end (bisect); 1 the trickle - P2, NOT in this
 **                              build: refused and logged, the context runs
-**                              direct
+**                              direct; anything else (4, "2 ", x) is
+**                              refused as badvalue and logged
 **   FX_GLIDE_SHADOWFIFO_CAP    bytes, default 16384, whole lines
 **   FX_GLIDE_SHADOWFIFO_SLICE  bytes, default 896: the cap copies down to
 **                              cap - slice, whole lines (at least one line;
@@ -128,7 +130,7 @@ typedef unsigned long long h5sf_u64;
 
 /* the knobs, parsed */
 typedef struct {
-  int requested;              /* FX_GLIDE_SHADOWFIFO set to anything but "" or "0" */
+  int requested;              /* FX_GLIDE_SHADOWFIFO set to anything but "" or a 0 */
   int mode;                   /* 0-3, or -1: not a mode */
   unsigned long cap;          /* bytes, whole lines */
   unsigned long slice;        /* bytes, whole lines */
@@ -215,9 +217,14 @@ static void h5sfConfigure(h5sf_cfg *c, const char *mode, const char *slice, cons
   unsigned long v;
   c->requested = 0; c->mode = 0; c->badKnob = 0;
   c->cap = H5SF_DEF_CAP; c->slice = H5SF_DEF_SLICE; c->alias = 1;
-  if (mode && *mode && !(mode[0] == '0' && mode[1] == 0)) {
-    c->requested = 1;
-    c->mode = (h5sfParseU(mode, &v) && v <= 3) ? (int) v : -1;
+  if (mode && *mode) {
+    if (!h5sfParseU(mode, &v)) {
+      c->requested = 1;                 /* not a number: asked for, refused (badvalue) */
+      c->mode = -1;
+    } else if (v != 0) {                /* 0 in any spelling (0, 00, 0x0) is off */
+      c->requested = 1;
+      c->mode = (v <= 3) ? (int) v : -1;
+    }
   }
   if (cap && *cap) { if (h5sfParseU(cap, &v)) c->cap = v; else c->badKnob = 1; }
   if (slice && *slice) { if (h5sfParseU(slice, &v)) c->slice = v; else c->badKnob = 1; }
@@ -246,6 +253,7 @@ static int h5sfRefusal(const h5sf_cfg *c, const h5sf_env *e)
 {
   if (c->mode < 0) return H5SF_R_BADVALUE;
   if (c->mode == H5SF_MODE_TRICKLE) return H5SF_R_TRICKLE;
+  if (c->mode != H5SF_MODE_SHADOW && c->mode != H5SF_MODE_BISECT) return H5SF_R_BADVALUE;
   if (!e->cTriSetup) return H5SF_R_ASM;
   if (e->windowed) return H5SF_R_WINDOWED;
   if (!e->autoBump) return H5SF_R_BUMP;
