@@ -2035,6 +2035,14 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t _type, GrBuffer_t buffer,
   
   GDBG_INFO_MORE(82,"Conventional Lock (%d, %d)\n", _type, buffer);
   
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (H5FS_GC(gc)) { /* [retro3dfx FIFOSTAT] the conventional lock, timed (a READ lock waits for idle) */
+    const h5fs_u64 fsT0 = _grFifoStatEvBegin(); /* [retro3dfx FIFOSTAT] */
+    rv = _grLfbLock(_type, buffer, writeMode, origin, pixelPipeline, info); /* [retro3dfx FIFOSTAT] */
+    _grFifoStatEvEnd(H5FS_T_LFBLOCK, fsT0, ((FxU32) _type & 0xFFu) | (((FxU32) buffer & 0xFFu) << 8) | ((FxU32) (rv != 0) << 16)); /* [retro3dfx FIFOSTAT] */
+    return rv; /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
   return _grLfbLock(_type, buffer, writeMode, origin, pixelPipeline, info);
 #undef FN_NAME
 }
@@ -2246,6 +2254,14 @@ GR_ENTRY(grLfbUnlock, FxBool, (GrLock_t _type, GrBuffer_t buffer))
         }
     }
   
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (H5FS_GC(gc)) { /* [retro3dfx FIFOSTAT] the conventional unlock, timed */
+    const h5fs_u64 fsT0 = _grFifoStatEvBegin(); /* [retro3dfx FIFOSTAT] */
+    const FxBool fsRv = _grLfbUnlock(_type, buffer); /* [retro3dfx FIFOSTAT] */
+    _grFifoStatEvEnd(H5FS_T_LFBUNLOCK, fsT0, ((FxU32) _type & 0xFFu) | (((FxU32) buffer & 0xFFu) << 8) | ((FxU32) (fsRv != 0) << 16)); /* [retro3dfx FIFOSTAT] */
+    return fsRv; /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
   return _grLfbUnlock(_type, buffer);
 #undef FN_NAME
 }
@@ -2554,6 +2570,10 @@ GR_ENTRY(grLfbWriteRegion, FxBool, (GrBuffer_t dst_buffer,
                  src_format, src_width, src_height,
                  src_stride, src_data);
   
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  { /* [retro3dfx FIFOSTAT] */
+  const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] grLfbWriteRegion, timed */
+#endif /* [retro3dfx FIFOSTAT] */
 #if defined(GLIDE3) && defined(GLIDE3_ALPHA)
   /*
   if ((_GlideRoot.hwConfig.SSTs[_GlideRoot.current_sst].type == GR_SSTTYPE_SST96) && (pixelPipeline == FXTRUE))
@@ -2568,6 +2588,11 @@ GR_ENTRY(grLfbWriteRegion, FxBool, (GrBuffer_t dst_buffer,
                          src_format, src_width, src_height,
                          src_stride, src_data);
 #endif
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (fsT0) /* [retro3dfx FIFOSTAT] */
+    _grFifoStatEvEnd(H5FS_T_LFBWRITE, fsT0, ((FxU32) dst_buffer & 0xFFFFu) | ((FxU32) (rv != 0) << 16)); /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
 
   GR_RETURN(rv);
 } /* grLfbWriteRegion */
@@ -2786,6 +2811,17 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
                                    FxU32 src_width, FxU32 src_height, 
                                    FxU32 dst_stride, void *dst_data))
 {
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (H5FS_ON()) { /* [retro3dfx FIFOSTAT] grLfbReadRegion, timed */
+    GR_DCL_GC; /* [retro3dfx FIFOSTAT] */
+    if (gc == _grFifoStatGC) { /* [retro3dfx FIFOSTAT] */
+      const h5fs_u64 fsT0 = _grFifoStatEvBegin(); /* [retro3dfx FIFOSTAT] */
+      const FxBool fsRv = grLfbReadRegionOrigin(src_buffer, GR_ORIGIN_UPPER_LEFT, src_x, src_y, src_width, src_height, dst_stride, dst_data); /* [retro3dfx FIFOSTAT] */
+      _grFifoStatEvEnd(H5FS_T_LFBREAD, fsT0, ((FxU32) src_buffer & 0xFFFFu) | ((FxU32) (fsRv != 0) << 16)); /* [retro3dfx FIFOSTAT] */
+      return fsRv; /* [retro3dfx FIFOSTAT] */
+    } /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
   return grLfbReadRegionOrigin(src_buffer, GR_ORIGIN_UPPER_LEFT, src_x, src_y,
 									src_width, src_height, dst_stride, dst_data);
 

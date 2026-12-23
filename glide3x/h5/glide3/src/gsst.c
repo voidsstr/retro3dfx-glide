@@ -1583,6 +1583,9 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
 
     GR_CHECK_F(FN_NAME, !gc, "no SST selected as current (gc==NULL)");
 
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+    _grFifoStatClose(gc, 1); /* [retro3dfx FIFOSTAT] the traced GC opened again with no close: pause it while its FIFO pointer is the one counted */
+#endif /* [retro3dfx FIFOSTAT] */
     /* [retro3dfx AA-TRACE] level-2 syncs from here to "winopen: done" only
      * (_grTraceSync); a failed open leaves it for grSstWinClose/the next open */
     trSyncInOpen = 1;
@@ -3155,6 +3158,9 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     }
 
     if (_grOsdMode) _grOsdOpen(gc); /* [retro3dfx OSD] */
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+    _grFifoStatOpen(gc); /* [retro3dfx FIFOSTAT] FX_GLIDE_FIFOSTAT: the trace starts or resumes here, after the open's own writes */
+#endif /* [retro3dfx FIFOSTAT] */
     GR_END();
   }
   
@@ -3207,6 +3213,9 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
   if (!gc)
     return FXFALSE;
   if (hwcAafOn) _grAafClose(gc); /* [retro3dfx AAF] */
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  _grFifoStatClose(gc, 0); /* [retro3dfx FIFOSTAT] pause the trace and write the file, before the close's own flush and idle wait; gc is only compared */
+#endif /* [retro3dfx FIFOSTAT] */
 
   /* NB: The gc that is being closed is the passed gc not the
    * currently selected gc. This must be setup before the
@@ -3515,6 +3524,10 @@ _grSstStatus(void)
   FxU32 status;
 
   GR_BEGIN_NOFIFOCHECK_RET(FN_NAME"()\n", 83);
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  { /* [retro3dfx FIFOSTAT] */
+  const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] grSstStatus, timed */
+#endif /* [retro3dfx FIFOSTAT] */
 
   status = GR_GET(hw->status);
 
@@ -3533,6 +3546,11 @@ _grSstStatus(void)
   }
 #endif
 
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (fsT0) /* [retro3dfx FIFOSTAT] */
+    _grFifoStatEvEnd(H5FS_T_STATUS, fsT0, status); /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
   return(status);
 
   GR_END();
@@ -3582,6 +3600,10 @@ GR_ENTRY(grFlush, void, (void))
 #define FN_NAME "grFlush"
   GR_BEGIN_NOFIFOCHECK( "grFlush", 80 );
   GDBG_INFO_MORE(gc->myLevel,"()\n");
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  { /* [retro3dfx FIFOSTAT] */
+  const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] grFlush, timed */
+#endif /* [retro3dfx FIFOSTAT] */
 
   GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
   GR_SET(BROADCAST_ID, hw, nopCMD, 0x0);
@@ -3598,6 +3620,11 @@ GR_ENTRY(grFlush, void, (void))
     GR_BUMP_N_GRIND;
   }
   
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (fsT0) /* [retro3dfx FIFOSTAT] */
+    _grFifoStatEvEnd(H5FS_T_FLUSH, fsT0, 0); /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
   GR_END();
 #undef FN_NAME
 } /* grFlush */
@@ -3612,6 +3639,10 @@ GR_ENTRY(grFinish, void, (void))
 
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 83);
   GDBG_INFO_MORE(gc->myLevel,"()\n");
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  { /* [retro3dfx FIFOSTAT] */
+  const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] grFinish, timed */
+#endif /* [retro3dfx FIFOSTAT] */
 
   grFlush();
   if ( gc->windowed ) {
@@ -3651,6 +3682,11 @@ GR_ENTRY(grFinish, void, (void))
  */
   }
 
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (fsT0) /* [retro3dfx FIFOSTAT] */
+    _grFifoStatEvEnd(H5FS_T_FINISH, fsT0, 0); /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
   GR_END();
 #undef FN_NAME
 } /* grSstIdle */
@@ -3667,6 +3703,10 @@ _grSstIsBusy(void)
   FxBool idle;
   FxU32  i = 0 ;
   GR_BEGIN_NOFIFOCHECK_RET("grSstIsBusy", 80);
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  { /* [retro3dfx FIFOSTAT] */
+  const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] grSstIsBusy, timed */
+#endif /* [retro3dfx FIFOSTAT] */
 
   /* dpc - 22 may 1997 - FixMe!
    * Seems like the simplest way to do it, but is this really the way
@@ -3697,6 +3737,11 @@ _grSstIsBusy(void)
 
   GDBG_INFO(84,"grSstIsBusy() => 0x%x\n", !idle);
 
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (fsT0) /* [retro3dfx FIFOSTAT] */
+    _grFifoStatEvEnd(H5FS_T_ISBUSY, fsT0, (FxU32) !idle); /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
   return !idle;
 #undef FN_NAME
 }/* grSstIsBusy */

@@ -3194,7 +3194,11 @@ assertDefaultState( void );
                 GR_BEGIN_NOFIFOCHECK(name,level); \
                 GR_SET_EXPECTED_SIZE(size, packetNum)
 
+#if GLIDE_FIFOSTAT && !GLIDE_SANITY_SIZE /* [retro3dfx FIFOSTAT] release: an entry point's exit ends no session, */
+#define GR_END()        {GR_TRACE_EXIT(myName);} /* [retro3dfx FIFOSTAT] so it costs no test (a session open here ends at the next room check, NOEND) */
+#else /* [retro3dfx FIFOSTAT] */
 #define GR_END()        {GR_CHECK_SIZE(); GR_TRACE_EXIT(myName);}
+#endif /* [retro3dfx FIFOSTAT] */
 
 #define GR_RETURN(val) \
               do { \
@@ -3409,4 +3413,27 @@ grTexDownloadMipMapLevelPartialRowExt(GrChipID_t        tmu,
                                       int               min_s,
                                       int               max_s);
 
+/* [retro3dfx FIFOSTAT] FX_GLIDE_FIFOSTAT=<file>: the FIFO write-session trace (h5fifostat.h, fifostat.c). */
+/* [retro3dfx FIFOSTAT] Off (the variable unset), a session costs one test of _grFifoStatOn, hinted not-taken, */
+/* [retro3dfx FIFOSTAT] at its GR_CHECK_SIZE; the session start rides in GR_CHECK_FOR_FENCE's rare branch, */
+/* [retro3dfx FIFOSTAT] and GR_END (above) no longer holds a GR_CHECK_SIZE in a release build. */
+#include "h5fifostat.h" /* [retro3dfx FIFOSTAT] */
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+extern FxU32 _grFifoStatOn; /* [retro3dfx FIFOSTAT] nonzero only while a context is traced */
+extern GrGC *_grFifoStatGC; /* [retro3dfx FIFOSTAT] the context traced */
+extern FxU32 _grFifoStatMr; /* [retro3dfx FIFOSTAT] MakeRoom calls, counted always */
+#define H5FS_ON() __builtin_expect(_grFifoStatOn != 0, 0) /* [retro3dfx FIFOSTAT] */
+#define H5FS_GC(__gc) (H5FS_ON() && (__gc) == _grFifoStatGC) /* [retro3dfx FIFOSTAT] */
+static __inline__ h5fs_u64 _grFifoStatTsc(void) { h5fs_u64 t; __asm__ __volatile__("rdtsc" : "=A" (t)); return t; } /* [retro3dfx FIFOSTAT] only run while tracing: a TSC was checked for */
+void _grFifoStatStart(GrGC *gc, FxI32 fenceDist, const char *file, int line); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatEnd(GrGC *gc); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatRoomWait(GrGC *gc, h5fs_u64 t0, FxU32 polls, int wedge); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatWrap(GrGC *gc, FxU32 jumpBytes); /* [retro3dfx FIFOSTAT] */
+h5fs_u64 _grFifoStatEvBegin(void); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatEvEnd(FxU32 type, h5fs_u64 t0, FxU32 a); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatSwapEnd(GrGC *gc, h5fs_u64 t0, h5fs_u64 readEnd); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatOpen(GrGC *gc); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatClose(GrGC *gc, int reopen); /* [retro3dfx FIFOSTAT] */
+void _grFifoStatDetach(int processExit); /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
 #endif /* __FXGLIDE_H__ */

@@ -2623,6 +2623,11 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
   
   GR_BEGIN_NOFIFOCHECK(FN_NAME,86);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",swapInterval);
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  { /* [retro3dfx FIFOSTAT] */
+  const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] the swap, timed to the frame's end */
+  h5fs_u64 fsRead = 0; /* [retro3dfx FIFOSTAT] cycles from entry to the throttle's last read of the card */
+#endif /* [retro3dfx FIFOSTAT] */
 
 #ifdef FX_GLIDE_NAPALM
 #if !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32)
@@ -2770,6 +2775,10 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
         break;
       }
     }
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+    if (fsT0) /* [retro3dfx FIFOSTAT] the loop always reads the card (_grBufferNumPending): the posted writes are out */
+      fsRead = _grFifoStatTsc() - fsT0; /* [retro3dfx FIFOSTAT] from the swap's entry, as its record's t */
+#endif /* [retro3dfx FIFOSTAT] */
   }
   
 #ifndef HAL_CSIM
@@ -2911,6 +2920,11 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
   if (!gc->cmdTransportInfo.autoBump)
     GR_BUMP_N_GRIND;
 
+#if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
+  if (fsT0) /* [retro3dfx FIFOSTAT] the frame ends here (the early file write, once, when the window ends) */
+    _grFifoStatSwapEnd(gc, fsT0, fsRead); /* [retro3dfx FIFOSTAT] */
+  } /* [retro3dfx FIFOSTAT] */
+#endif /* [retro3dfx FIFOSTAT] */
   GR_END();
 #undef FN_NAME  
 } /* grBufferSwap */
