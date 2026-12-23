@@ -164,6 +164,16 @@ endif
 ifeq ($(V2_TRICONT),3)
 CDEFS += -DGLIDE_TRI_CONT=1 -DGLIDE_TRI_CONT_NOTIE=1
 endif
+# [retro3dfx voodoo2] GLIDE_UNPACKED_PROCS=1 (default; make V2_UNPACKPROCS=0 for the one generic
+# proc of fork 3184842): with GLIDE_PACKED_RGB=0, a triangle with iterated RGB, or RGB and alpha,
+# gets its own setup proc, which writes those words to the fifo straight from the vertex
+# (xdraw2.inc GLIDE_UNPACK_RGB) instead of walking their data-list entries. What reaches the
+# chip is the same words in the same order.
+ifeq ($(V2_UNPACKPROCS),0)
+CDEFS += -DGLIDE_UNPACKED_PROCS=0
+else
+CDEFS += -DGLIDE_UNPACKED_PROCS=1
+endif
 else
 CDEFS += -DGLIDE_USE_C_TRISETUP=1
 endif

@@ -2224,6 +2224,21 @@ _grUpdateTriPacketHdr(FxU32 paramMask,
         break;
       }
     }
+#elif GLIDE_UNPACKED_PROCS
+    /* [retro3dfx voodoo2] unpacked colour (GLIDE_PACKED_RGB=0): _grRebuildDataList puts R, G, B
+     * first in the data list exactly when the mask has RGB, and A right after them when it has
+     * A, so those triangles take a proc that sends the colour words straight from the vertex
+     * (xdraw2.inc GLIDE_UNPACK_RGB). Alpha alone, or no colour: the generic walk. */
+    switch (paramMask & COLOR_COMP_MASK) {
+    case COLOR_COMP_ARGB:
+      curTriProcVector = TRISETUP_ARGB;
+      break;
+    case COLOR_COMP_RGB:
+      curTriProcVector = TRISETUP_RGB;
+      break;
+    default:
+      break;
+    }
 #endif
 
     gc->curArchProcs.triSetupProc = PROC_SELECT_TRISETUP(*curTriProcVector, cullMode);

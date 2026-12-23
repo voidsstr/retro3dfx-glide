@@ -260,11 +260,11 @@
 
 #if GLIDE_DISPATCH_SETUP 
 /* Collection of all of the known procs for a given system */
-#if GLIDE_PACKED_RGB
+#if GLIDE_COLOR_PROCS
 static GrTriSetupProc _triSetupProcs[][3][2] =
-#else /* !GLIDE_PACKED_RGB */
+#else /* !GLIDE_COLOR_PROCS */
 static GrTriSetupProc _triSetupProcs[][1][2] =
-#endif /* !GLIDE_PACKED_RGB */
+#endif /* !GLIDE_COLOR_PROCS */
 {
   /* Default Procs */
   {
@@ -272,6 +272,10 @@ static GrTriSetupProc _triSetupProcs[][1][2] =
 #if GLIDE_PACKED_RGB
    ,{_trisetup_rgb, _trisetup_cull_rgb},
     {_trisetup_argb, _trisetup_cull_argb}
+#elif GLIDE_UNPACKED_PROCS
+    /* [retro3dfx voodoo2] unpacked colour: R G B, then R G B A, sent from the vertex */
+   ,{_trisetup_urgb, _trisetup_cull_urgb},
+    {_trisetup_uargb, _trisetup_cull_uargb}
 #endif /* GLIDE_PACKED_RGB */
   },
 #if GL_AMD3D
@@ -281,6 +285,10 @@ static GrTriSetupProc _triSetupProcs[][1][2] =
 #if GLIDE_PACKED_RGB
    ,{_trisetup_rgb_3DNow, _trisetup_cull_rgb_3DNow},
     {_trisetup_argb_3DNow, _trisetup_cull_argb_3DNow}
+#elif GLIDE_UNPACKED_PROCS
+    /* the 3DNow! path has no unpacked procs: colour triangles take its generic loop */
+   ,{_trisetup_3DNow, _trisetup_cull_3DNow},
+    {_trisetup_3DNow, _trisetup_cull_3DNow}
 #endif /* GLIDE_PACKED_RGB */
   },
 #endif /* GL_AMD3D */
