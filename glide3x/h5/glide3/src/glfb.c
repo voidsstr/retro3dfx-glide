@@ -1370,6 +1370,7 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
   GR_CHECK_COMPATABILITY(FN_NAME, info->size != sizeof(GrLfbInfo_t),
                          "uninitialized info structure passed.");
 
+  H5SF_DRAIN(gc, H5SF_D_LOCK); /* [retro3dfx SHADOWFIFO] an LFB lock: the backlog out before the SLI read toggle (design 4.2) */
   /* Pray that no one has made any glide calls that touch the hardware... */
 #ifdef FX_GLIDE_NAPALM
   /* [retro3dfx SLIAA-GUARD] a READ lock with more than one sample spread over
@@ -1876,6 +1877,8 @@ static FxBool _grLfbLock (GrLock_t type, GrBuffer_t buffer,
         }
 #endif
 
+        H5SF_DRAIN(gc, H5SF_D_LOCK); /* [retro3dfx SHADOWFIFO] after the lock's own packets (count 0), before the idle */
+                                     /* [retro3dfx SHADOWFIFO] wait and hwcSLIReadEnable - also for GR_LFB_NOIDLE */
         if (idleLockP) {
           /* This is required to flush the write buffers before the
            * actual LFB accesses.
@@ -2073,6 +2076,7 @@ static FxBool _grLfbUnlock (GrLock_t type, GrBuffer_t buffer)
   type = type & ~(GR_LFB_NOIDLE);
   if (type == GR_LFB_WRITE_ONLY && _grTrAaLfb())
     hwcTrace("lfb unlock: AA WRITE (reg=buffer)", buffer, 0);
+  H5SF_DRAIN(gc, H5SF_D_UNLOCK); /* [retro3dfx SHADOWFIFO] before hwcSLIReadDisable (design 4.2) */
   
   GR_CHECK_COMPATABILITY(FN_NAME, 
                          type != GR_LFB_WRITE_ONLY &&
@@ -2156,6 +2160,7 @@ static FxBool _grLfbUnlock (GrLock_t type, GrBuffer_t buffer)
     }
 
     if(lockCount) gc->cmdTransportInfo.lfbLockCount = lockCount - 1;
+    H5SF_DRAIN(gc, H5SF_D_UNLOCK); /* [retro3dfx SHADOWFIFO] the unlock's own packets (count 0) out, before the SLI read toggles */
 #ifdef FX_GLIDE_NAPALM
     if (type == GR_LFB_READ_ONLY)
       hwcTrace("lfb unlock: done (then grFinish + SLI read toggles)", 0, 0);

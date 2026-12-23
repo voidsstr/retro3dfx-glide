@@ -288,6 +288,7 @@ GR_DIENTRY(grGlideGetState, void, (void *state))
 {
   GR_BEGIN_NOFIFOCHECK("grGlideGetState",87);
   GDBG_INFO_MORE(gc->myLevel,"(0x%x)\n",state);
+  H5SF_DRAIN(gc, H5SF_D_STATE); /* [retro3dfx SHADOWFIFO] the state is handed out: the backlog out first */
   GR_ASSERT(state != NULL);
   /* GR_ASSERT(sizeof(struct _GrState_s) == GLIDE_STATE_PAD_SIZE); */
 #if defined(GLIDE3) && defined(GLIDE3_ALPHA)

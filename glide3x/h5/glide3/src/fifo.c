@@ -725,6 +725,7 @@ _grGet32(volatile FxU32* const sstAddr)
 #define FN_NAME "_grGet32"
   GR_BEGIN_NOFIFOCHECK_RET(FN_NAME, 88);
   GDBG_INFO_MORE(gc->myLevel, "(0x%X)\n", sstAddr);
+  H5SF_DRAIN(gc, H5SF_D_GET); /* [retro3dfx SHADOWFIFO] an uncached read of the card */
   GR_RETURN(GR_GET(*sstAddr));
 #undef FN_NAME
 } /* _grGet32 */
@@ -780,6 +781,9 @@ _grCommandTransportInfo(void)
   /* validate the state so that the packet headers are correct */
   if (gc->state.invalid) _grValidateState();
 
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] the application writes the FIFO itself from here on: */
+  _grShadowTransport(gc); /* [retro3dfx SHADOWFIFO] the shadow goes off, every pointer back on the card */
+#endif /* [retro3dfx SHADOWFIFO] */
   GR_RETURN(&gc->cmdTransportInfo);
 #undef FN_NAME
 } /* _grCommandTransportInfo */
@@ -1023,6 +1027,10 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
           fsT0 = _grFifoStatTsc(); /* [retro3dfx FIFOSTAT] */
         } /* [retro3dfx FIFOSTAT] */
 #endif /* [retro3dfx FIFOSTAT] */
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] about to poll the read pointers: the chip gets every byte */
+        if ((roomToReadPtr < blockSize) && gc->sf.on) /* [retro3dfx SHADOWFIFO] written so far first (design 4.5) */
+          _grShadowDrain(gc, H5SF_D_ROOM); /* [retro3dfx SHADOWFIFO] */
+#endif /* [retro3dfx SHADOWFIFO] */
         
         while (roomToReadPtr < blockSize) {
           unsigned long curReadPtr = HW_FIFO_PTR(FXTRUE);
@@ -1173,6 +1181,11 @@ _grCommandTransportMakeRoom(const FxI32 blockSize, const char* fName, const int 
          * NB: This command must be fenced.
          */
         FIFO_ASSERT();
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] the lap's tail, a fence, the jump at the card's address, a fence */
+        if (gc->sf.on) /* [retro3dfx SHADOWFIFO] (design 3.4); the jump is kept in the mirror too */
+          _grShadowWrap(gc); /* [retro3dfx SHADOWFIFO] */
+        else /* [retro3dfx SHADOWFIFO] */
+#endif /* [retro3dfx SHADOWFIFO] */
         {
           P6FENCE;
           if (!gc->cmdTransportInfo.autoBump) {
@@ -1291,6 +1304,7 @@ _grHwFifoPtr(FxBool ignored)
   GR_DCL_GC;
 
   FXUNUSED(ignored);
+  H5SF_DRAIN(gc, H5SF_D_HWPTR); /* [retro3dfx SHADOWFIFO] the read pointer is read: every byte to the card first */
 
   if ( gc->windowed ) {
     rVal = 0;
@@ -1358,6 +1372,7 @@ _grHwFifoPtrSlave(FxU32 slave, FxBool ignored)
   GR_DCL_GC;
 
   FXUNUSED(ignored);
+  H5SF_DRAIN(gc, H5SF_D_HWPTR); /* [retro3dfx SHADOWFIFO] */
 
   do {
     readPtrL1 = GET(gc->slaveCRegs[slave-1]->cmdFifo0.readPtrL);

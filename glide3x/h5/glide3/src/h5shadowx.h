@@ -1,0 +1,249 @@
+/*
+** h5shadowx.h - [retro3dfx SHADOWFIFO] the shadow FIFO's transport engine:
+** the copy-out, the drains, the cap, the alias window, the wrap, the lost
+** context and arming/disarming. See h5shadow.h for what it does and why.
+**
+** Pure C: no #include, no Win32. It is written against Glide's own names -
+** GrGC, gc->cmdTransportInfo, gc->lostContext, gc->sf,
+** _GlideRoot.environment.fenceLimit, FIFO_END_ADJUST - and included ONLY by
+** shadowfifo.c (after fxglide.h) and by the retro-agent repo's host harness
+** tests/native/harness/h5_shadowfifo.c (after its own GrGC with those
+** fields), so the harness runs this exact code against a simulated chip.
+**
+** H5SF_CARD_STORE(p, v) and H5SF_CARD_FENCE() are the only card accesses.
+** The defaults are a volatile 32-bit store and a locked xchg on a cached
+** variable with a "memory" clobber, so the compiler can move no card store
+** across a fence (stock P6FENCE has no clobber; nothing here relies on it).
+** A host harness defines both first, to record them.
+*/
+#ifndef H5SHADOWX_H
+#define H5SHADOWX_H
+
+#ifndef H5SF_CARD_STORE
+#define H5SF_CARD_STORE(__p, __v) (*(volatile H5SF_WORD *) (__p) = (__v))
+#endif
+#ifndef H5SF_CARD_FENCE
+static volatile long h5sfFencer;
+#define H5SF_CARD_FENCE() \
+  do { long __h5sfT = 0; \
+       __asm__ __volatile__("xchgl %0, %1" : "+r" (__h5sfT), "+m" (h5sfFencer) : : "memory"); \
+  } while (0)
+#endif
+
+/* contexts armed now; every hook tests this first, so off costs a load and a branch */
+unsigned long _grShadowArmed;
+
+#define H5SF_CARD_OF(__gc, __p) ((H5SF_WORD *) ((char *) (__p) + (__gc)->sf.delta))
+
+static int h5sfLost(GrGC *gc)
+{
+  return gc->lostContext && *gc->lostContext;
+}
+
+static void h5sfFence(GrGC *gc)
+{
+  H5SF_CARD_FENCE();
+  gc->sf.fences++;
+  gc->sf.sinceFence = 0;
+  gc->sf.unfenced = 0;
+}
+
+/* Copy [copyPtr, end) to the card in order, once. The hole counter's rule, as Glide's own
+ * GR_CHECK_FOR_FENCE keeps it: fewer than fenceLimit dwords between two fences, so a fence
+ * comes after every fenceLimit - 1. end is never past fifoPtr (the callers pass fifoPtr or a
+ * cap end below it). Returns the bytes copied. */
+static unsigned long h5sfCopy(GrGC *gc, H5SF_WORD *end)
+{
+  H5SF_WORD *p = gc->sf.copyPtr;
+  const long most = gc->sf.fenceLimit - 1;
+  unsigned long total = 0;
+  while (p < end) {
+    long n = (long) (end - p);
+    long room = most - gc->sf.sinceFence;
+    H5SF_WORD *c = H5SF_CARD_OF(gc, p);
+    long i;
+    if (room <= 0) { h5sfFence(gc); room = most; }
+    if (n > room) n = room;
+    for (i = n; i >= 8; i -= 8) {
+      H5SF_CARD_STORE(c + 0, p[0]); H5SF_CARD_STORE(c + 1, p[1]);
+      H5SF_CARD_STORE(c + 2, p[2]); H5SF_CARD_STORE(c + 3, p[3]);
+      H5SF_CARD_STORE(c + 4, p[4]); H5SF_CARD_STORE(c + 5, p[5]);
+      H5SF_CARD_STORE(c + 6, p[6]); H5SF_CARD_STORE(c + 7, p[7]);
+      c += 8; p += 8;
+    }
+    for (; i > 0; i--) { H5SF_CARD_STORE(c, *p); c++; p++; }
+    gc->sf.sinceFence += n;
+    gc->sf.unfenced = 1;
+    total += (unsigned long) n;
+    if (gc->sf.sinceFence >= most) h5sfFence(gc);
+  }
+  gc->sf.copyPtr = end;
+  return total << 2;
+}
+
+/* a lost context: the card may be the desktop's now - nothing is copied */
+static void h5sfDiscard(GrGC *gc)
+{
+  H5SF_WORD *fp = gc->cmdTransportInfo.fifoPtr;
+  if (fp != gc->sf.copyPtr) {
+    gc->sf.discardBytes += (h5sf_u64) ((char *) fp - (char *) gc->sf.copyPtr);
+    gc->sf.discards++;
+  }
+  gc->sf.copyPtr = fp;
+}
+
+/* everything to the card, then a fence (none if nothing was stored since the last one) */
+static void h5sfDrainAll(GrGC *gc, int type)
+{
+  unsigned long b = 0;
+  int fenced = 0;
+  if (gc->sf.copyPtr != gc->cmdTransportInfo.fifoPtr) b = h5sfCopy(gc, gc->cmdTransportInfo.fifoPtr);
+  if (gc->sf.unfenced) { h5sfFence(gc); fenced = 1; }
+  if (b || fenced) { gc->sf.bytes[type] += b; gc->sf.drains[type]++; }
+}
+
+/* a sync point: the next access sees every byte written so far */
+void _grShadowDrain(GrGC *gc, int type)
+{
+  if (!gc || !gc->sf.on) return;
+  if (h5sfLost(gc)) { h5sfDiscard(gc); return; }
+  h5sfDrainAll(gc, type);
+}
+
+/* GR_CHECK_SIZE (and so GR_END, GR_RETURN), when mode 3 or an LFB lock is held */
+void _grShadowPacketEnd(GrGC *gc)
+{
+  if (!gc || !gc->sf.on) return;
+  if (h5sfLost(gc)) { h5sfDiscard(gc); return; }
+  h5sfDrainAll(gc, gc->sf.wtAlways ? H5SF_D_PACKET : H5SF_D_LOCKWT);
+}
+
+/* Back to direct mode for the rest of this open: drain (or discard), move every FIFO
+ * pointer back to the card, give fenceLimit back. The mirror stays mapped until the
+ * close frees it, so nothing that still holds an address into it can fault. */
+void _grShadowDisarm(GrGC *gc, int why)
+{
+  long d;
+  if (!gc || !gc->sf.on) return;
+  if (h5sfLost(gc)) h5sfDiscard(gc); else h5sfDrainAll(gc, why == H5SF_X_CLOSE ? H5SF_D_CLOSE : H5SF_D_DISARM);
+  d = gc->sf.delta;
+  gc->cmdTransportInfo.fifoPtr   = H5SF_CARD_OF(gc, gc->cmdTransportInfo.fifoPtr);
+  gc->cmdTransportInfo.fifoStart = H5SF_CARD_OF(gc, gc->cmdTransportInfo.fifoStart);
+  gc->cmdTransportInfo.fifoEnd   = H5SF_CARD_OF(gc, gc->cmdTransportInfo.fifoEnd);
+  gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoPtr;
+  gc->cmdTransportInfo.fifoRead  = (unsigned long) ((long) gc->cmdTransportInfo.fifoRead + d);
+  gc->sf.copyPtr = gc->cmdTransportInfo.fifoPtr;
+  gc->sf.delta = 0;
+  _GlideRoot.environment.fenceLimit = gc->sf.savedFenceLimit;
+  gc->sf.on = 0;
+  gc->sf.wtAlways = 0;
+  if (why != H5SF_X_CLOSE) gc->sf.disarm = why;
+  if (_grShadowArmed) _grShadowArmed--;
+}
+
+/* The room check's half (GR_CHECK_FOR_FENCE's branch, after any MakeRoom, before the
+ * packet's stores): the alias window, then the cap. The writer never fences the mirror. */
+void _grShadowRoom(GrGC *gc, long writeSize)
+{
+  H5SF_WORD *fp = gc->cmdTransportInfo.fifoPtr;
+  unsigned long backlog, end;
+  if (h5sfLost(gc)) {
+    /* Nothing more reaches the card. The writer does not stop: MakeRoom returns at its
+     * GR_BEGIN_NOFIFOCHECK when the context is lost (GLIDE_ALT_TAB) and only grSelectContext
+     * clears contextP, so the packets keep coming with no room made. In direct mode they run
+     * on past the FIFO into the card's memory; here they would run off the mirror's mapping.
+     * Keep them inside the ring: back to its start when this packet would pass its end. */
+    h5sfDiscard(gc);
+    if ((char *) fp + writeSize > (char *) gc->cmdTransportInfo.fifoEnd - FIFO_END_ADJUST ||
+        fp < gc->cmdTransportInfo.fifoStart) {
+      gc->cmdTransportInfo.fifoPtr = gc->cmdTransportInfo.fifoStart;
+      gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoStart;
+      gc->sf.copyPtr = gc->cmdTransportInfo.fifoStart;
+      gc->sf.recycles++;
+    }
+    return;
+  }
+  backlog = (unsigned long) ((char *) fp - (char *) gc->sf.copyPtr);
+  if (backlog > gc->sf.maxBacklog) gc->sf.maxBacklog = backlog;
+  if ((unsigned long) writeSize > gc->sf.maxPacket) gc->sf.maxPacket = (unsigned long) writeSize;
+  if (h5sfAliasDrain(backlog, (unsigned long) writeSize, gc->sf.window)) {
+    h5sfDrainAll(gc, H5SF_D_ALIAS);
+    if (h5sfAliasTooBig((unsigned long) writeSize, gc->sf.window)) {
+      _grShadowDisarm(gc, H5SF_X_PACKET);
+      return;
+    }
+    return;
+  }
+  end = h5sfCapEnd((unsigned long) gc->sf.copyPtr, (unsigned long) fp, gc->sf.cap, gc->sf.keep);
+  if (end != (unsigned long) gc->sf.copyPtr) {
+    gc->sf.bytes[H5SF_D_CAP] += h5sfCopy(gc, (H5SF_WORD *) end);
+    gc->sf.drains[H5SF_D_CAP]++;
+  }
+}
+
+/* MakeRoom's wrap, instead of its own fence-jump-fence: the lap's tail, a fence, the jump
+ * at the card's address for fifoPtr (and in the mirror), a fence. The writer then resets
+ * fifoPtr and lastFence to fifoStart; copyPtr goes there with it. */
+void _grShadowWrap(GrGC *gc)
+{
+  H5SF_WORD *fp = gc->cmdTransportInfo.fifoPtr;
+  const H5SF_WORD jmp = gc->cmdTransportInfo.fifoJmpHdr[0];
+  if (h5sfLost(gc)) {
+    h5sfDiscard(gc);
+    *fp = jmp;
+  } else {
+    unsigned long b = 0;
+    if (gc->sf.copyPtr != fp) b = h5sfCopy(gc, fp);
+    h5sfFence(gc);
+    H5SF_CARD_STORE(H5SF_CARD_OF(gc, fp), jmp);
+    *fp = jmp;
+    h5sfFence(gc);
+    gc->sf.bytes[H5SF_D_WRAP] += b + sizeof(H5SF_WORD);
+    gc->sf.drains[H5SF_D_WRAP]++;
+  }
+  gc->sf.wraps++;
+  gc->sf.copyPtr = gc->cmdTransportInfo.fifoStart;
+}
+
+/* Install a mirror the glue (or a harness) has allocated: `mirror` holds fifoSize bytes
+ * at the card's offsets (aliased: `window` > 0). Called where grSstWinOpen has just set
+ * the FIFO to its start, before its first command. */
+void _grShadowArm(GrGC *gc, H5SF_WORD *mirror, unsigned long window, int mode,
+                  unsigned long cap, unsigned long slice)
+{
+  H5SF_WORD *card = gc->cmdTransportInfo.fifoStart;
+  const long d = (long) ((char *) card - (char *) mirror);
+  unsigned long capMax = h5sfCapMax(gc->cmdTransportInfo.fifoSize, window);
+  gc->sf.cardStart = card;
+  gc->sf.mirror = mirror;
+  gc->sf.delta = d;
+  gc->sf.window = window;
+  gc->sf.cap = (cap > capMax) ? capMax : cap;
+  if (slice < H5SF_LINE) slice = H5SF_LINE;   /* the cap's copy ends on a line: at least one line of lead */
+  gc->sf.slice = slice;
+  gc->sf.keep = (gc->sf.cap > slice) ? gc->sf.cap - slice : 0;
+  gc->sf.savedFenceLimit = _GlideRoot.environment.fenceLimit;
+  gc->sf.fenceLimit = (_GlideRoot.environment.fenceLimit < H5SF_MIN_FENCE)
+                        ? H5SF_MIN_FENCE : _GlideRoot.environment.fenceLimit;
+  gc->sf.sinceFence = 0;
+  gc->sf.unfenced = 0;
+  gc->cmdTransportInfo.fifoStart = mirror;
+  gc->cmdTransportInfo.fifoEnd   = (H5SF_WORD *) ((char *) gc->cmdTransportInfo.fifoEnd - d);
+  gc->cmdTransportInfo.fifoPtr   = (H5SF_WORD *) ((char *) gc->cmdTransportInfo.fifoPtr - d);
+  gc->cmdTransportInfo.lastFence = (H5SF_WORD *) ((char *) gc->cmdTransportInfo.lastFence - d);
+  gc->cmdTransportInfo.fifoRead  = (unsigned long) ((long) gc->cmdTransportInfo.fifoRead - d);
+  gc->sf.copyPtr = gc->cmdTransportInfo.fifoPtr;
+  /* every room check takes GR_CHECK_FOR_FENCE's branch, as FIFOSTAT's trace does */
+  _GlideRoot.environment.fenceLimit = (long) (-2147483647L - 1L);
+  gc->sf.mode = mode;
+  gc->sf.wtAlways = (mode == H5SF_MODE_BISECT);
+  gc->sf.refused = H5SF_R_NONE;
+  gc->sf.disarm = H5SF_X_NONE;
+  /* the card has had up to fenceLimit - 1 dwords since Glide's own last fence: start the
+   * card-side count from a fence of our own */
+  h5sfFence(gc);
+  gc->sf.on = 1;
+  _grShadowArmed++;
+}
+
+#endif /* H5SHADOWX_H */

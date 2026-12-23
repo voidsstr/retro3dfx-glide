@@ -668,6 +668,7 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
     GR_DCL_GC;
 
     if ((((SstRegs *)gc->sstRegs)) && (plength == 4)) {
+      H5SF_DRAIN(gc, H5SF_D_GET); /* [retro3dfx SHADOWFIFO] an uncached read of the card */
       *params = GR_GET(((SstRegs *)gc->sstRegs)->stats.fbiAfuncFail);
       retVal = plength;
     }
@@ -678,6 +679,7 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
     GR_DCL_GC;
 
     if ((((SstRegs *)gc->sstRegs)) && (plength == 4)) {
+      H5SF_DRAIN(gc, H5SF_D_GET); /* [retro3dfx SHADOWFIFO] an uncached read of the card */
       *params = GR_GET(((SstRegs *)gc->sstRegs)->stats.fbiChromaFail);
       retVal = plength;
     }
@@ -688,6 +690,7 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
     GR_DCL_GC;
   
     if ((((SstRegs *)gc->sstRegs)) && (plength == 4)) {
+      H5SF_DRAIN(gc, H5SF_D_GET); /* [retro3dfx SHADOWFIFO] an uncached read of the card */
       *params = GR_GET(((SstRegs *)gc->sstRegs)->stats.fbiZfuncFail);
       retVal = plength;
     }
@@ -698,6 +701,7 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
     GR_DCL_GC;
 
     if ((((SstRegs *)gc->sstRegs)) && (plength == 4)) {
+      H5SF_DRAIN(gc, H5SF_D_GET); /* [retro3dfx SHADOWFIFO] an uncached read of the card */
       *params = GR_GET(((SstRegs *)gc->sstRegs)->stats.fbiPixelsIn);
       retVal = plength;
     }
@@ -708,6 +712,7 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
     GR_DCL_GC;
 
     if ((((SstRegs *)gc->sstRegs)) && (plength == 4)) {
+      H5SF_DRAIN(gc, H5SF_D_GET); /* [retro3dfx SHADOWFIFO] an uncached read of the card */
       *params = GR_GET(((SstRegs *)gc->sstRegs)->stats.fbiPixelsOut);
       retVal = plength;
     }
@@ -733,6 +738,7 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
     if (plength == 4) {
       GR_DCL_GC;
 
+      H5SF_DRAIN(gc, H5SF_D_GET); /* [retro3dfx SHADOWFIFO] an uncached read of the card */
       *params = GR_GET(((SstRegs *)gc->sstRegs)->fbiTrianglesOut) - gc->stats.othertrisDrawn;
       retVal = plength;
     }
@@ -746,7 +752,9 @@ GR_DIENTRY(grGet, FxU32, (FxU32 pname, FxU32 plength, FxI32 *params))
   case GR_SWAP_HISTORY:
     if (plength == 32) {
       GR_DCL_GC;
-      FxU32 sh = GR_GET(((SstRegs *)gc->sstRegs)->fbiSwapHistory), i;
+      FxU32 sh, i;
+      H5SF_DRAIN(gc, H5SF_D_GET); /* [retro3dfx SHADOWFIFO] an uncached read of the card */
+      sh = GR_GET(((SstRegs *)gc->sstRegs)->fbiSwapHistory);
 
       for (i = 0; i < 8; i++) {
         *(params +i) = sh & 0xf;

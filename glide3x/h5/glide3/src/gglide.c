@@ -2914,6 +2914,7 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
   REG_GROUP_END();
 #endif
 
+  H5SF_DRAIN(gc, H5SF_D_SWAP); /* [retro3dfx SHADOWFIFO] every swap ends drained: no swap command waits in the mirror */
   P6FENCE ;
 
   /* Bump & Grind if called for */
@@ -3141,6 +3142,8 @@ _grBufferNumPending(void)
 
   GR_DCL_GC;
 
+  H5SF_DRAIN(gc, H5SF_D_PENDING); /* [retro3dfx SHADOWFIFO] readPtrL and depth are read below: a swap still in */
+                                  /* [retro3dfx SHADOWFIFO] the mirror would read as retired (design 4.2) */
   /* If we're not using hole counting then we need to make sure that
    * any queued commands are actually flushed before checking the fifo
    * ptr's location.
@@ -4257,6 +4260,7 @@ GR_ENTRY(grGlideSetState, void, (const void *state))
 #define FN_NAME "grGlideSetState"
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 87);
   GDBG_INFO_MORE(gc->myLevel,"(0x%x)\n",state);
+  H5SF_DRAIN(gc, H5SF_D_STATE); /* [retro3dfx SHADOWFIFO] a state switch (the ICD's make-current): the backlog out first */
 
   GR_ASSERT(state != NULL);
   

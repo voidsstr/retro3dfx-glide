@@ -538,6 +538,10 @@
 #endif
 #include "g3ext.h"
 #include "fxcmd.h"
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] the shadow FIFO's state, one per GrGC (gc->sf) */
+#define H5SF_WORD FxU32 /* [retro3dfx SHADOWFIFO] */
+#include "h5shadow.h" /* [retro3dfx SHADOWFIFO] */
+#endif /* [retro3dfx SHADOWFIFO] */
 #include "gsfc.h"
 
 /* conditional */
@@ -2000,6 +2004,9 @@ typedef struct GrGC_s
       plugProc;
   } pluginInfo;
 #endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] last, so no offset fxgasm.h exports moves */
+  h5sf_state sf;  /* [retro3dfx SHADOWFIFO] all zero (off) unless FX_GLIDE_SHADOWFIFO armed this context */
+#endif /* [retro3dfx SHADOWFIFO] */
 } GrGC;
 
 
@@ -3195,7 +3202,9 @@ assertDefaultState( void );
                 GR_SET_EXPECTED_SIZE(size, packetNum)
 
 #if GLIDE_FIFOSTAT && !GLIDE_SANITY_SIZE /* [retro3dfx FIFOSTAT] release: an entry point's exit ends no session, */
-#define GR_END()        {GR_TRACE_EXIT(myName);} /* [retro3dfx FIFOSTAT] so it costs no test (a session open here ends at the next room check, NOEND) */
+/* [retro3dfx SHADOWFIFO] but it ends a packet: two packets are closed only here (and in GR_RETURN), so the */
+/* [retro3dfx SHADOWFIFO] shadow's packet-end hook is here, and FIFOSTAT's session end still is not (094l's trace) */
+#define GR_END()        {H5SF_PACKET_END(gc); GR_TRACE_EXIT(myName);} /* [retro3dfx FIFOSTAT] so it costs no test (a session open here ends at the next room check, NOEND) */
 #else /* [retro3dfx FIFOSTAT] */
 #define GR_END()        {GR_CHECK_SIZE(); GR_TRACE_EXIT(myName);}
 #endif /* [retro3dfx FIFOSTAT] */
@@ -3436,4 +3445,28 @@ void _grFifoStatOpen(GrGC *gc); /* [retro3dfx FIFOSTAT] */
 void _grFifoStatClose(GrGC *gc, int reopen); /* [retro3dfx FIFOSTAT] */
 void _grFifoStatDetach(int processExit); /* [retro3dfx FIFOSTAT] */
 #endif /* [retro3dfx FIFOSTAT] */
+
+/* [retro3dfx SHADOWFIFO] FX_GLIDE_SHADOWFIFO=2|3: the shadow command FIFO (h5shadow.h, h5shadowx.h, */
+/* [retro3dfx SHADOWFIFO] shadowfifo.c). Off (unset or 0), _grShadowArmed is 0: a sync point's H5SF_DRAIN */
+/* [retro3dfx SHADOWFIFO] and a packet end's H5SF_PACKET_END are one test of it, hinted not-taken, the room */
+/* [retro3dfx SHADOWFIFO] hook rides in GR_CHECK_FOR_FENCE's rare branch, and every card store is 094k's. */
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] */
+extern unsigned long _grShadowArmed; /* [retro3dfx SHADOWFIFO] contexts armed now (at most one) */
+#define H5SF_ARMED() __builtin_expect(_grShadowArmed != 0, 0) /* [retro3dfx SHADOWFIFO] */
+#define H5SF_DRAIN(__gc, __type) do { if (H5SF_ARMED()) _grShadowDrain((__gc), (__type)); } while (0) /* [retro3dfx SHADOWFIFO] */
+#define H5SF_PACKET_END(__gc) do { if (H5SF_ARMED() && (__gc) && (__gc)->sf.on && \
+      ((__gc)->sf.wtAlways || (__gc)->cmdTransportInfo.lfbLockCount)) _grShadowPacketEnd(__gc); } while (0) /* [retro3dfx SHADOWFIFO] */
+void _grShadowDrain(GrGC *gc, int type); /* [retro3dfx SHADOWFIFO] a sync point: every byte to the card, then a fence */
+void _grShadowPacketEnd(GrGC *gc); /* [retro3dfx SHADOWFIFO] */
+void _grShadowRoom(GrGC *gc, long writeSize); /* [retro3dfx SHADOWFIFO] */
+void _grShadowWrap(GrGC *gc); /* [retro3dfx SHADOWFIFO] */
+void _grShadowDisarm(GrGC *gc, int why); /* [retro3dfx SHADOWFIFO] */
+void _grShadowArm(GrGC *gc, FxU32 *mirror, unsigned long window, int mode, unsigned long cap, unsigned long slice); /* [retro3dfx SHADOWFIFO] */
+void _grShadowOpen(GrGC *gc); /* [retro3dfx SHADOWFIFO] */
+void _grShadowClose(GrGC *gc, int reopen); /* [retro3dfx SHADOWFIFO] */
+void _grShadowTransport(GrGC *gc); /* [retro3dfx SHADOWFIFO] */
+#else /* [retro3dfx SHADOWFIFO] */
+#define H5SF_DRAIN(__gc, __type) do { } while (0) /* [retro3dfx SHADOWFIFO] */
+#define H5SF_PACKET_END(__gc) do { } while (0) /* [retro3dfx SHADOWFIFO] */
+#endif /* [retro3dfx SHADOWFIFO] */
 #endif /* __FXGLIDE_H__ */

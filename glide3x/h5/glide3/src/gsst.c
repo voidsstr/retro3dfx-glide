@@ -1586,6 +1586,9 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
     _grFifoStatClose(gc, 1); /* [retro3dfx FIFOSTAT] the traced GC opened again with no close: pause it while its FIFO pointer is the one counted */
 #endif /* [retro3dfx FIFOSTAT] */
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] an armed context opened again with no close: the shadow off */
+    _grShadowClose(gc, 1); /* [retro3dfx SHADOWFIFO] (drained, or discarded if lost) before the new FIFO is set up */
+#endif /* [retro3dfx SHADOWFIFO] */
     /* [retro3dfx AA-TRACE] level-2 syncs from here to "winopen: done" only
      * (_grTraceSync); a failed open leaves it for grSstWinClose/the next open */
     trSyncInOpen = 1;
@@ -3158,6 +3161,9 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     }
 
     if (_grOsdMode) _grOsdOpen(gc); /* [retro3dfx OSD] */
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] FX_GLIDE_SHADOWFIFO: the shadow arms here, after the open's own */
+    _grShadowOpen(gc); /* [retro3dfx SHADOWFIFO] commands, which went to the card as in 094k */
+#endif /* [retro3dfx SHADOWFIFO] */
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
     _grFifoStatOpen(gc); /* [retro3dfx FIFOSTAT] FX_GLIDE_FIFOSTAT: the trace starts or resumes here, after the open's own writes */
 #endif /* [retro3dfx FIFOSTAT] */
@@ -3216,6 +3222,9 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
   _grFifoStatClose(gc, 0); /* [retro3dfx FIFOSTAT] pause the trace and write the file, before the close's own flush and idle wait; gc is only compared */
 #endif /* [retro3dfx FIFOSTAT] */
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] the shadow off first (drained, or discarded if the context is */
+  _grShadowClose(gc, 0); /* [retro3dfx SHADOWFIFO] lost), the mirror freed, its line logged: the close runs direct */
+#endif /* [retro3dfx SHADOWFIFO] */
 
   /* NB: The gc that is being closed is the passed gc not the
    * currently selected gc. This must be setup before the
@@ -3529,6 +3538,7 @@ _grSstStatus(void)
   const h5fs_u64 fsT0 = H5FS_GC(gc) ? _grFifoStatEvBegin() : 0; /* [retro3dfx FIFOSTAT] grSstStatus, timed */
 #endif /* [retro3dfx FIFOSTAT] */
 
+  H5SF_DRAIN(gc, H5SF_D_STATUS); /* [retro3dfx SHADOWFIFO] the catch-all for every status poll */
   status = GR_GET(hw->status);
 
 #ifdef FX_GLIDE_NAPALM
@@ -3579,6 +3589,7 @@ _grSstVRetraceOn(void)
   FxU32 status;
   GR_BEGIN_NOFIFOCHECK_RET("grSstVRetraceOn",83);
 
+  H5SF_DRAIN(gc, H5SF_D_STATUS); /* [retro3dfx SHADOWFIFO] an uncached read (design 4.3 calls it FIFO-independent; drained all the same) */
   status = GR_GET(hw->status);
 
   return ((status & SST_VRETRACE) == 0);
@@ -3619,6 +3630,7 @@ GR_ENTRY(grFlush, void, (void))
   } else if (!gc->cmdTransportInfo.autoBump) {
     GR_BUMP_N_GRIND;
   }
+  H5SF_DRAIN(gc, H5SF_D_FLUSH); /* [retro3dfx SHADOWFIFO] grFlush (and so glFinish, grFinish) ends with everything on the card */
   
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] */
   if (fsT0) /* [retro3dfx FIFOSTAT] */
@@ -3717,6 +3729,7 @@ _grSstIsBusy(void)
     GR_SET(BROADCAST_ID, hw, nopCMD, 0);
     GR_CHECK_SIZE();
   }
+  H5SF_DRAIN(gc, H5SF_D_BUSY); /* [retro3dfx SHADOWFIFO] after the nop, before the status reads */
 
   if ( gc->windowed ) {
 #ifdef GLIDE_INIT_HWC
@@ -3766,8 +3779,10 @@ GR_ENTRY(guGammaCorrectionRGB, void, (float r, float g, float b))
   */
   if (_GlideRoot.environment.useAppGamma)
   {
-  	if (gc)
+  	if (gc) {
+  	  H5SF_DRAIN(gc, H5SF_D_GAMMA); /* [retro3dfx SHADOWFIFO] direct DAC writes */
     	  hwcGammaRGB(gc->bInfo, r, g, b);
+  	}
   }
   else
   {
@@ -3801,8 +3816,10 @@ GR_DIENTRY(grLoadGammaTable, void, (FxU32 nentries, FxU32 *red, FxU32 *green, Fx
     nentries = max;
 
 #ifdef GLIDE_INIT_HWC
-  if (_GlideRoot.environment.useAppGamma)
+  if (_GlideRoot.environment.useAppGamma) {
+   	H5SF_DRAIN(gc, H5SF_D_GAMMA); /* [retro3dfx SHADOWFIFO] direct DAC writes */
    	hwcGammaTable(gc->bInfo, nentries, red, green, blue);  
+  }
   else
   {
 	GDBG_INFO(69, "grLoadGammaTable::hwcGammaRGB call ignored\n");
@@ -3835,6 +3852,7 @@ GR_EXT_ENTRY(grGetGammaTable, void, (FxU32 nentries, FxU32 *red, FxU32 *green, F
     nentries = max;
 
 #ifdef GLIDE_INIT_HWC
+  H5SF_DRAIN(gc, H5SF_D_GAMMA); /* [retro3dfx SHADOWFIFO] direct DAC reads */
   hwcGetGammaTable(gc->bInfo, nentries, red, green, blue);  
 #endif
 
@@ -3857,8 +3875,10 @@ GR_ENTRY(grGammaCorrectionValue, void, (float gamma))
   fxHalInitGamma(hw, gamma);
 #else /* !GLIDE_INIT_HAL */
 
- if (_GlideRoot.environment.useAppGamma)
+ if (_GlideRoot.environment.useAppGamma) {
+   	H5SF_DRAIN(gc, H5SF_D_GAMMA); /* [retro3dfx SHADOWFIFO] direct DAC writes */
    	hwcGamma(gc->bInfo, gamma, gamma, gamma);
+ }
  else
 	GDBG_INFO(69,"grGammaCorrectionValue::hwcGammaRGB (gamma = %3.3f) call ignored\n", gamma);
  

@@ -599,6 +599,12 @@ _grFifoStatOpen(GrGC *gc)
     return;
   if (_grFifoStatOn)
     return;                             /* another context is traced */
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] the shadow holds the fence limit: one or the other, never both */
+  if (gc->sf.on) { /* [retro3dfx SHADOWFIFO] */
+    fsgFail("FX_GLIDE_SHADOWFIFO armed this context (it holds the fence limit) - NOT traced", 0, 0); /* [retro3dfx SHADOWFIFO] */
+    return; /* [retro3dfx SHADOWFIFO] */
+  } /* [retro3dfx SHADOWFIFO] */
+#endif /* [retro3dfx SHADOWFIFO] */
   if (!fsgStarted) {
     if (!fsgStart(gc)) {
       fsgEnv = 0;                       /* said in fifostat.err; off for this process */

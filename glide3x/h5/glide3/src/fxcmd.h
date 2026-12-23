@@ -288,6 +288,17 @@ if (!gc->cmdTransportInfo.autoBump && \
 #ifndef GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] the FX_GLIDE_FIFOSTAT trace (h5fifostat.h, fifostat.c) */
 #define GLIDE_FIFOSTAT 1 /* [retro3dfx FIFOSTAT] */
 #endif /* [retro3dfx FIFOSTAT] */
+#ifndef GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] FX_GLIDE_SHADOWFIFO: the shadow command FIFO (h5shadow.h, h5shadowx.h, shadowfifo.c) */
+#define GLIDE_SHADOWFIFO 1 /* [retro3dfx SHADOWFIFO] */
+#endif /* [retro3dfx SHADOWFIFO] */
+#if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] armed, fenceLimit is INT_MIN, so every room check takes the fence */
+/* [retro3dfx SHADOWFIFO] branch below, after any MakeRoom and before the packet's stores: the shadow's cap and */
+/* [retro3dfx SHADOWFIFO] alias window run there, and the writer never fences the mirror. Off, the branch is */
+/* [retro3dfx SHADOWFIFO] taken once per fenceLimit dwords and adds one test of gc->sf.on. */
+#define H5SF_ROOM_HOOK(__ws) if (gc->sf.on) _grShadowRoom(gc, (long) (__ws)); else /* [retro3dfx SHADOWFIFO] */
+#else /* [retro3dfx SHADOWFIFO] */
+#define H5SF_ROOM_HOOK(__ws) /* [retro3dfx SHADOWFIFO] */
+#endif /* [retro3dfx SHADOWFIFO] */
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] a session STARTS here: while tracing, fenceLimit is INT_MIN, */
 /* [retro3dfx FIFOSTAT] so every room check takes the fence branch and _grFifoStatStart makes Glide's */
 /* [retro3dfx FIFOSTAT] own fence test with the real limit. Off, nothing is added outside that branch. */
@@ -297,6 +308,7 @@ do { /* [retro3dfx FIFOSTAT] */ \
   const FxI32 fsFenceDist = (FxI32) ((gc->cmdTransportInfo.fifoPtr + locWriteSize) - /* [retro3dfx FIFOSTAT] */ \
                                      gc->cmdTransportInfo.lastFence); /* [retro3dfx FIFOSTAT] */ \
   if (fsFenceDist >= _GlideRoot.environment.fenceLimit) { /* [retro3dfx FIFOSTAT] the original test */ \
+    H5SF_ROOM_HOOK(__writeSize) /* [retro3dfx SHADOWFIFO] */ \
     if (H5FS_ON()) /* [retro3dfx FIFOSTAT] */ \
       _grFifoStatStart(gc, fsFenceDist, __FILE__, __LINE__); /* [retro3dfx FIFOSTAT] */ \
     else { /* [retro3dfx FIFOSTAT] */ \
@@ -312,9 +324,12 @@ do {\
   const FxU32 locWriteSize = __writeSize >> 2;\
   if (((gc->cmdTransportInfo.fifoPtr + locWriteSize) -\
       gc->cmdTransportInfo.lastFence) >= _GlideRoot.environment.fenceLimit) {\
+    H5SF_ROOM_HOOK(__writeSize) /* [retro3dfx SHADOWFIFO] */ \
+    {\
     GDBG_INFO(80, "Fencing at 0%x after 0x%x writes\n", gc->cmdTransportInfo.fifoPtr, gc->cmdTransportInfo.fifoPtr - gc->cmdTransportInfo.lastFence);\
     P6FENCE;\
     gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoPtr;\
+    }\
   }\
 } while (0)
 #endif /* [retro3dfx FIFOSTAT] */
@@ -359,6 +374,7 @@ if (gc->cmdTransportInfo.autoBump) {\
 #endif
 
 #  define GR_CHECK_SIZE() \
+                H5SF_PACKET_END(gc); /* [retro3dfx SHADOWFIFO] */ \
                 if(gc->counter != gc->expected_counter) \
                   GDBG_ERROR("GR_ASSERT_SIZE","byte counter should be %d but is %d\n", \
                               gc->expected_counter,gc->counter); \
@@ -388,10 +404,12 @@ if (gc->cmdTransportInfo.autoBump) {\
 #  define GR_INC_SIZE(n) gc->counter += n
 #else
   /* define to do nothing */
+/* [retro3dfx SHADOWFIFO] a packet ends here: H5SF_PACKET_END (fxglide.h) drains while an LFB lock is held, */
+/* [retro3dfx SHADOWFIFO] and always in mode 3; off, it is one test of _grShadowArmed, hinted not-taken. */
 #if GLIDE_FIFOSTAT /* [retro3dfx FIFOSTAT] a session ENDS here: one test of _grFifoStatOn when off */
-#  define GR_CHECK_SIZE() do { if (H5FS_ON()) _grFifoStatEnd(gc); } while (0) /* [retro3dfx FIFOSTAT] */
+#  define GR_CHECK_SIZE() do { H5SF_PACKET_END(gc); /* [retro3dfx SHADOWFIFO] */ if (H5FS_ON()) _grFifoStatEnd(gc); } while (0) /* [retro3dfx FIFOSTAT] */
 #else /* [retro3dfx FIFOSTAT] */
-#  define GR_CHECK_SIZE()
+#  define GR_CHECK_SIZE() do { H5SF_PACKET_END(gc); } while (0) /* [retro3dfx SHADOWFIFO] */
 #endif /* [retro3dfx FIFOSTAT] */
 #  define GR_CHECK_SIZE_DIRECT()
 #  define GR_SET_EXPECTED_SIZE(n,p) GR_CHECK_FOR_ROOM(n,p)
