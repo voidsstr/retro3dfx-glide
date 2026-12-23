@@ -20,6 +20,10 @@
 ** state change it compares the three fields the transport points at
 ** (paramMask, cullStripHdr, the vertex size) and the state serial, prints how
 ** often the serial moved, and exits 3 if a field changed and it did not.
+** Three routes reach those fields: _grRebuildDataList (the state directive),
+** grCullMode (cull) and grGlideSetState, which recomputes the parameter set
+** in _grUpdateParamIndex - the path grHints(GR_HINT_STWHINT) and
+** _grValidateState take too (setstate).
 **
 ** Same licence as the Glide source in this tree (glide_license.txt).
 */
@@ -221,6 +225,29 @@ pkt_cull(const char* s, long* cull)
   return 1;
 }
 
+/* setstate's keys: the GrState fields _grUpdateParamIndex reads, and the cull mode */
+static int
+pkt_setstate_key(GrState* st, const char* key, const char* val)
+{
+  long n;
+  if (strcmp(key, "cull") == 0) {
+    if (!pkt_cull(val, &n)) return 0;
+    st->cull_mode = (GrCullMode_t)n;
+    return 1;
+  }
+  if (!pkt_long(val, &n) || n < 0) return 0;
+  if (strcmp(key, "fbzColorPath") == 0) st->fbi_config.fbzColorPath = (FxU32)n;
+  else if (strcmp(key, "fbzMode") == 0) st->fbi_config.fbzMode = (FxU32)n;
+  else if (strcmp(key, "fogMode") == 0) st->fbi_config.fogMode = (FxU32)n;
+  else if (strcmp(key, "hints") == 0) st->paramHints = (FxU32)n;
+  else if (strcmp(key, "tmuMask") == 0) { if (n > 7) return 0; st->tmuMask = (FxU32)n; }
+  else if (strcmp(key, "itrgb") == 0) st->cc_requires_it_rgb = (n != 0);
+  else if (strcmp(key, "delta0") == 0) st->cc_delta0mode = (n != 0);
+  else if (strcmp(key, "italpha") == 0) st->ac_requires_it_alpha = (n != 0);
+  else return 0;
+  return 1;
+}
+
 int
 main(int argc, char** argv)
 {
@@ -301,6 +328,31 @@ main(int argc, char** argv)
       pkt_xsnap(&a);
       pkt_layout(pkt_gc.state.paramIndex, a.serial - b.serial);
       if ((bad = pkt_xcheck(lineNo, &b, &a)) != 0) return bad;
+    } else if (strcmp(argv2[0], "setstate") == 0) {
+      /* the public call: grGlideSetState takes a whole GrState - here the
+       * gc's own, with the fields named changed - writes the state
+       * registers and recomputes paramIndex from the state in
+       * _grUpdateParamIndex, which rebuilds the list and the headers */
+      GrState st = pkt_gc.state;
+      pkt_xstate b, a;
+      long words;
+      int bad;
+      for (i = 1; i < argc2; i++) {
+        char* eq = strchr(argv2[i], '=');
+        if (eq == NULL) return pkt_die(lineNo, "expected key=value", argv2[i]);
+        *eq++ = '\0';
+        if (!pkt_setstate_key(&st, argv2[i], eq)) return pkt_die(lineNo, "bad setstate key or value", argv2[i]);
+      }
+      pkt_xsnap(&b);
+      grGlideSetState(&st);
+      pkt_xsnap(&a);
+      words = (long)(pkt_gc.cmdTransportInfo.fifoPtr - pkt_fifo);
+      pkt_flush();                        /* the state registers it wrote */
+      printf("setstate words=%ld room=%ld\n", words, (long)pkt_gc.cmdTransportInfo.fifoRoom);
+      pkt_gc.cmdTransportInfo.fifoPtr = pkt_printed = pkt_fifo;
+      pkt_layout(pkt_gc.state.paramIndex, a.serial - b.serial);
+      if ((bad = pkt_xcheck(lineNo, &b, &a)) != 0) return bad;
+      haveState = 1;
     } else if ((strcmp(argv2[0], "room") == 0) || (strcmp(argv2[0], "refill") == 0)) {
       long n;
       if ((argc2 != 2) || !pkt_long(argv2[1], &n) || (n < 0) || (n > (1L << 30)))

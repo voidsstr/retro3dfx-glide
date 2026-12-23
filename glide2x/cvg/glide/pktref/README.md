@@ -12,7 +12,10 @@ It also holds Glide to `fxV2XGetTransport`'s promise (gsst.c). Around every stat
 change it compares the three fields the transport points at (`paramMask`,
 `cullStripHdr`, the vertex size) and the state serial. Each `layout` line says how
 often the serial moved, and the oracle exits 3 if a field changed and the serial
-did not.
+did not. Three routes reach those fields, and each has a directive: `state`
+(`_grRebuildDataList`), `cull` (`grCullMode`) and `setstate` (`grGlideSetState`,
+which recomputes the parameter set in `_grUpdateParamIndex`, the function
+`grHints(GR_HINT_STWHINT)` and `_grValidateState` call too).
 
 The colour form is the one the DLL ships (`GLIDE_PACKED_RGB=0`, Makefile.mingw
 since 3184842): R, G, B and A are each a float word. `GLIDE_PACKED_RGB=1` (one ARGB
@@ -58,7 +61,8 @@ IEEE single bits.
 | directive | meaning |
 |---|---|
 | `state paramIndex=<P> [cull=<C>]` | Sets `gc->state.paramIndex` and `gc->state.cull_mode`, then calls Glide's own `_grRebuildDataList()`. That rebuilds the data list, `paramMask`, the vertex size, `cullStripHdr` and `triPacketHdr`. Prints a `layout` line. Required before the first draw. |
-| `cull <C>` | Calls the public `grCullMode(<C>)`: it sets the mode and rewrites only the two headers (`_grUpdateTriPacketHdr`), keeping the parameter list. Prints a `layout` line. Needs a `state` line first. |
+| `cull <C>` | Calls the public `grCullMode(<C>)`: it sets the mode and rewrites only the two headers (`_grUpdateTriPacketHdr`), keeping the parameter list. Prints a `layout` line. Needs a `state` or `setstate` line first. |
+| `setstate [key=<n> ...]` | Calls the public `grGlideSetState` with a copy of the gc's state, the fields named changed. Glide writes the state registers (printed as `word` lines, then a `setstate` line) and recomputes the paramIndex from the state in `_grUpdateParamIndex`, which rebuilds the list and the headers. Prints a `layout` line. The keys: `fbzColorPath`, `fbzMode`, `fogMode` (the register values), `tmuMask` (0 to 7), `hints` (`paramHints`, `GR_STWHINT_*` bits), `itrgb`, `delta0`, `italpha` (0 or 1: `cc_requires_it_rgb`, `cc_delta0mode`, `ac_requires_it_alpha`), `cull=<C>`. Can stand for the first `state` line. |
 | `room <bytes>` | Sets the FIFO room Glide sees now (`fifoRoom`). The default is 1048576, so nothing splits. |
 | `refill <bytes>` | The room `_FifoMakeRoom` leaves (at least what Glide asked for). The default is 1048576. |
 | `v <x> <y> [field=<float> ...]` | Appends a `GrVertex`. Fields not given are 0. |
@@ -71,7 +75,7 @@ How the directive values are written:
 - `<C>` (cull) is `disable` (0, the default), `negative` (1) or `positive` (2): `GR_CULL_*`.
 - The vertex fields are named as in `GrVertex`: `z r g b ooz a oow s0 t0 w0 s1 t1 w1`. Here `sN`, `tN` and `wN` are `tmuvtx[N].sow`, `.tow` and `.oow`.
 
-Exit status: 0 when everything ran. 2 on bad input, with `fork_pktref: line N: ...` on stderr. 3 when a `state` or `cull` line changed `paramMask`, `cullStripHdr` or the vertex size and the state serial did not move (`fork_pktref: line N: !!! ...` on stderr). Output up to that line has already been printed.
+Exit status: 0 when everything ran. 2 on bad input, with `fork_pktref: line N: ...` on stderr. 3 when a `state`, `cull` or `setstate` line changed `paramMask`, `cullStripHdr` or the vertex size and the state serial did not move (`fork_pktref: line N: !!! ...` on stderr). Output up to that line has already been printed.
 
 ## Output (stdout)
 
@@ -100,7 +104,8 @@ packet:
 
 | line | meaning |
 |---|---|
-| `layout ...` | Glide's state after the `state` or `cull` line. `paramMask` is header bits 21:10; bit 28 (packed colour) only in the packed form. `cullStripHdr` is `sMode << 22 \| paramMask \| 3`. `triPacketHdr` is the independent-triangle header. `vertexBytes` and `triBytes` are `_GlideRoot.curVertexSize` and `curTriSize`. `dataList` is the parameter list `gc->tsuDataList` as `GrVertex` float indices (3 r, 4 g, 5 b, 7 a, 6 ooz, 8 oow, 9 s0, 10 t0, 11 w0, 12 s1, 13 t1, 14 w1), or `-` when empty. In the packed form there is no 4 or 5: the 3 entry stands for the packed word and a following 7 is folded into it. `serial=+N`: how many times that line's call moved `fxV2XGetTransport`'s state serial (+2 for a `state` line: `_grRebuildDataList`, then `_grUpdateTriPacketHdr`; +1 for a `cull` line). |
+| `layout ...` | Glide's state after the `state` or `cull` line. `paramMask` is header bits 21:10; bit 28 (packed colour) only in the packed form. `cullStripHdr` is `sMode << 22 \| paramMask \| 3`. `triPacketHdr` is the independent-triangle header. `vertexBytes` and `triBytes` are `_GlideRoot.curVertexSize` and `curTriSize`. `dataList` is the parameter list `gc->tsuDataList` as `GrVertex` float indices (3 r, 4 g, 5 b, 7 a, 6 ooz, 8 oow, 9 s0, 10 t0, 11 w0, 12 s1, 13 t1, 14 w1), or `-` when empty. In the packed form there is no 4 or 5: the 3 entry stands for the packed word and a following 7 is folded into it. `serial=+N`: how many times that line's call moved `fxV2XGetTransport`'s state serial (+2 for a `state` line: `_grRebuildDataList`, then `_grUpdateTriPacketHdr`; +1 for a `cull` line; +3 for a `setstate` line: `_grUpdateParamIndex` first, then the two, even when nothing changed). |
+| `setstate words=<w> room=<r>` | `grGlideSetState` wrote the `w` words above it: the state registers, and a NOP before them when texture mapping turned on or off. |
 | `draw <i> tri\|poly <n>` | Draw `i` begins, with `n` vertices. |
 | `word 0xXXXXXXXX` | One FIFO dword, in the order Glide wrote it. |
 | `makeroom <bytes>` | Glide called `_FifoMakeRoom(bytes)` at this point, after the words above it. On the card this is where it would wait or wrap. The wrap's jump packet is not modelled. |
@@ -110,6 +115,7 @@ packet:
 
 - **The layout.** `_grRebuildDataList` and `_grUpdateTriPacketHdr` for paramIndex bits 0 to 7 and the three cull modes: the parameter order (R, G, B, A, 1/z, 1/w, then W, S, T for each TMU), the vertex size, and both headers. With culling on, the triangle header loses the cull-enable bit (Glide culls those in software) and keeps the sign. The strip/fan header keeps both. In the packed form: the packed-colour rule (RGB or ARGB only, alpha alone goes as a float).
 - **`grCullMode`** (the `cull` line): its headers are the ones a full rebuild with that mode gives (`examples/serial.txt`).
+- **`grGlideSetState` and `_grUpdateParamIndex`** (the `setstate` line, `examples/setstate.txt`): the paramIndex worked out from iterated RGB and alpha, the depth mode (z or w buffer), fog, texture mapping with `tmuMask`, and the STWHINT hints, which is also the whole of what `grHints(GR_HINT_STWHINT)` does after its "did the hints change" test. Its serial bump is the first of the three, and only the recorded `serial=+3` shows it: `_grRebuildDataList`'s and `_grUpdateTriPacketHdr`'s bumps follow it, so a field never changes with the serial standing still and the exit-3 check cannot see it go.
 - **The state serial `fxV2XGetTransport` hands out**: every line that rebuilds the layout or the headers moves it, and a field that changes without it stops the oracle (exit 3).
 - **`grDrawTriangle`, through the C triangle setup `_trisetup_nogradients`** (`GLIDE_USE_C_TRISETUP`). Zero-area and back-face culling happen in software, through the float area sign. Then one BDDBDD packet: x, y, the parameters (in the packed form: x, y, the packed colour, the rest).
 - **`grDrawPolygonVertexList`.** A fan: BDDDDD, then DDDDDD continuation packets of at most 15 vertices. The split also follows the FIFO room (`FIFO_VERT`), and `_FifoMakeRoom` is called where Glide calls it.
@@ -118,11 +124,12 @@ packet:
 ## What it does not cover
 
 - **The triangle setup a shipped `glide2x_v2.dll` uses.** That is the asm one in xdraw2 (the generic walk, and since e2706dd `_trisetup[_cull]_urgb`/`_uargb` for RGB and ARGB, which send R, G, B and A straight from the vertex in the data list's order), never run here; this is the C path of `glide2x_v2_c.dll`. The two agree only as far as someone has checked.
-- **`_grUpdateParamIndex`**, which works out the paramIndex from the combine, texture, depth, fog and hint state. Its serial bump is followed by `_grRebuildDataList`'s, so it is covered by the walk in gglide.c, not here.
+- **`grHints` itself and `_grValidateState`.** Both live outside the three linked files (diglide.c, gsst.c) and reach the layout only through `_grUpdateParamIndex`, which `setstate` runs. `grHints(GR_HINT_STWHINT)` calls it only when the hints changed.
+- **The state calls that set the fields `setstate` takes** (grColorCombine, grAlphaCombine, grDepthBufferMode, grFogMode, grTexCombine and the rest): `setstate` sets the fields themselves.
 - **V2TC vertex continuation** (`GLIDE_TRI_CONT`, the tc/tcn/tcs builds).
 - **The other draw calls**: `grDrawPolygon` (indexed), the planar polygons, points, lines and the AA calls.
 - **Real FIFO behaviour**: the wrap and its jump packet, and holes.
-- **Every other state change.** Give the paramIndex that `_grUpdateParamIndex` would compute (for example after grHints STWHINT).
+- **Every other state change.** Give the fields to `setstate`, or the paramIndex to `state`.
 
 ## The shipped form has no packed colour
 
@@ -171,3 +178,9 @@ Verified on 2026-12-23, on the merge of the transport onto e2706dd (unpacked):
 - `build.sh check` passes in both forms (10 match each).
 - The packed outputs of the four older examples are the 2026-12-22 ones with ` serial=+2` added to each `layout` line and nothing else changed.
 - Unpacked against packed, the same inputs: `colour` 50 words against 32, `params` 86 against 80, `split` 155 against 105, `cull` 30 against 30 (no colour). In `split`, 52 bytes of room take two 24-byte vertices before Glide asks for more, where they took three 16-byte ones.
+
+Verified on 2026-12-23, `setstate` (this commit; gglide.c, gxdraw.c and gdraw.c unchanged):
+
+- `build.sh check` passes in both forms: 12 match each. The ten older recordings are unchanged.
+- `examples/setstate.txt`: six `setstate` lines, each `serial=+3`, the same state twice included; one `cull` line `+1`. The paramIndex goes 0x05 (RGB, 1/z), 0x0b (RGB, A, 1/w), 0x2b (+ S0 T0), 0x3b (+ W0 with `hints=2`).
+- With `_grUpdateParamIndex`'s bump deleted from a copy of gglide.c, `check` fails on `setstate` only (`10 match, 2 differ`); no other recording sees that line.

@@ -1,0 +1,21 @@
+# setstate: the public grGlideSetState (gglide.c) over a copy of the gc's state with the
+# fields named changed. It writes the state registers (the word lines before "setstate")
+# and recomputes the parameter set in _grUpdateParamIndex - the path grHints(STWHINT) and
+# _grValidateState take - which rebuilds the list and both headers: serial=+3 every time.
+setstate itrgb=1 fbzMode=0x10           # iterated RGB, a z buffer (SST_ENDEPTHBUFFER): + 1/z
+v 10 10 r=255 g=128 b=0 ooz=1000
+v 50 10 r=0 g=255 b=0 ooz=1000
+v 10 50 r=0 g=0 b=255 ooz=1000
+tri
+setstate itrgb=1 fbzMode=0x10           # the same state again: nothing changes, serial +3
+setstate itrgb=1 italpha=1 fbzMode=0x18 # + iterated alpha, a w buffer (SST_WBUFFER): 1/w for 1/z
+setstate itrgb=1 italpha=1 fbzMode=0x18 fbzColorPath=0x08000000 tmuMask=1
+# texture mapping (SST_ENTEXTUREMAP) on TMU0: + s0 t0; its w is pruned without the hint
+setstate itrgb=1 italpha=1 fbzMode=0x18 fbzColorPath=0x08000000 tmuMask=1 hints=2
+# GR_STWHINT_W_DIFF_TMU0 (what grHints(GR_HINT_STWHINT, 2) sets): + w0
+v 10 10 r=255 g=128 b=0 a=255 oow=1 s0=0 t0=0 w0=1
+v 50 10 r=0 g=255 b=0 a=255 oow=1 s0=64 t0=0 w0=1
+v 10 50 r=0 g=0 b=255 a=255 oow=1 s0=0 t0=64 w0=1
+tri
+cull negative                           # grCullMode: the headers only, serial +1
+setstate itrgb=1 italpha=1 fbzMode=0x18 fbzColorPath=0x08000000 tmuMask=1 hints=2 cull=positive
