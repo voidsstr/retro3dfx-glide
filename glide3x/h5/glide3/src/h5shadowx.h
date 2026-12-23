@@ -183,7 +183,9 @@ void _grShadowRoom(GrGC *gc, long writeSize)
 
 /* MakeRoom's wrap, instead of its own fence-jump-fence: the lap's tail, a fence, the jump
  * at the card's address for fifoPtr (and in the mirror), a fence. The writer then resets
- * fifoPtr and lastFence to fifoStart; copyPtr goes there with it. */
+ * fifoPtr and lastFence to fifoStart; copyPtr goes there with it. MakeRoom's own P6FENCE
+ * after its wrap block still runs: a third CPU fence once a lap, left so the off path's
+ * code stays 094k's. */
 void _grShadowWrap(GrGC *gc)
 {
   H5SF_WORD *fp = gc->cmdTransportInfo.fifoPtr;
@@ -206,8 +208,9 @@ void _grShadowWrap(GrGC *gc)
 }
 
 /* Install a mirror the glue (or a harness) has allocated: `mirror` holds fifoSize bytes
- * at the card's offsets (aliased: `window` > 0). Called where grSstWinOpen has just set
- * the FIFO to its start, before its first command. */
+ * at the card's offsets (aliased: `window` > 0). Called at the end of grSstWinOpenExt
+ * (_grShadowOpen), after the open's own commands went to the card direct: fifoPtr can be
+ * anywhere in the ring, so the pointers move by the delta and copyPtr starts at fifoPtr. */
 void _grShadowArm(GrGC *gc, H5SF_WORD *mirror, unsigned long window, int mode,
                   unsigned long cap, unsigned long slice)
 {
@@ -219,9 +222,14 @@ void _grShadowArm(GrGC *gc, H5SF_WORD *mirror, unsigned long window, int mode,
   gc->sf.delta = d;
   gc->sf.window = window;
   gc->sf.cap = (cap > capMax) ? capMax : cap;
-  if (slice < H5SF_LINE) slice = H5SF_LINE;   /* the cap's copy ends on a line: at least one line of lead */
-  gc->sf.slice = slice;
-  gc->sf.keep = (gc->sf.cap > slice) ? gc->sf.cap - slice : 0;
+  if (slice < H5SF_LINE) slice = H5SF_LINE;
+  gc->sf.slice = slice;   /* P2's knob (the trickle's lead): read and logged, not used by P1 */
+  /* keep 0: P1's cap copies the whole backlog, to fifoPtr. fifoPtr is published only at a
+   * packet's end, so the card never holds part of a packet whose rest waits in the mirror
+   * (a header arriving long before its payload: the design's "hole counting with gaps").
+   * A keep > 0 (h5sfCapEnd: down to cap - slice, whole lines) can end inside a packet;
+   * that is P2's, and P2 must end it on a packet boundary or prove the gap safe. */
+  gc->sf.keep = 0;
   gc->sf.savedFenceLimit = _GlideRoot.environment.fenceLimit;
   gc->sf.fenceLimit = (_GlideRoot.environment.fenceLimit < H5SF_MIN_FENCE)
                         ? H5SF_MIN_FENCE : _GlideRoot.environment.fenceLimit;

@@ -19,7 +19,9 @@
 **   - every sync point (an uncached read, a direct write, an LFB access):
 **     the whole backlog [copyPtr, fifoPtr), then a fence on the card side;
 **   - the cap: a room check that finds more than `cap` bytes not yet copied
-**     copies down to cap - slice, whole 64-byte lines, no fence;
+**     copies all of them, to fifoPtr (a packet's end: fifoPtr is published
+**     only there, so no part of a packet reaches the card ahead of its
+**     rest), no fence;
 **   - every packet end while an LFB lock is held (the write-through), and
 **     in mode 3 at every packet end;
 **   - the wrap: the backlog, a fence, the jump at the card's address, a fence.
@@ -29,11 +31,12 @@
 ** ring, where direct mode would run on past the FIFO into card memory.
 **
 ** THE ALIASED MIRROR (default). One 64 KB section mapped back to back over
-** the ring, plus a guard view: the cache sees 64 KB, the pointers see the
-** ring. The bytes not yet copied and the packet being written must fit in
-** the 64 KB window; the room check drains first when they would not, and a
-** packet larger than the window turns the shadow off for the rest of that
-** open (logged). FX_GLIDE_SHADOWFIFO_ALIAS=0 maps a plain ring instead.
+** the ring, plus one view past its end (slack, not a guard: it maps the same
+** section): the cache sees 64 KB, the pointers see the ring. The bytes not
+** yet copied and the packet being written must fit in the 64 KB window; the
+** room check drains first when they would not, and a packet larger than the
+** window turns the shadow off for the rest of that open (logged).
+** FX_GLIDE_SHADOWFIFO_ALIAS=0 maps a plain ring instead.
 **
 ** THE SWITCH (read once per process):
 **   FX_GLIDE_SHADOWFIFO        unset, empty or 0 in any spelling (0, 00,
@@ -45,9 +48,10 @@
 **                              direct; anything else (4, "2 ", x) is
 **                              refused as badvalue and logged
 **   FX_GLIDE_SHADOWFIFO_CAP    bytes, default 16384, whole lines
-**   FX_GLIDE_SHADOWFIFO_SLICE  bytes, default 896: the cap copies down to
-**                              cap - slice, whole lines (at least one line;
-**                              a cap no larger than the slice copies all)
+**   FX_GLIDE_SHADOWFIFO_SLICE  bytes, default 896, whole lines (at least one
+**                              line): the trickle's lead - P2's. P1 reads
+**                              and logs it and does not use it: its cap
+**                              copies the whole backlog
 **   FX_GLIDE_SHADOWFIFO_ALIAS  1 (default) aliased mirror, 0 plain
 **   FX_GLIDE_SHADOWFIFO_LOG    a file: for every open of a fullscreen context
 **                              that asked for the shadow, one line at the
@@ -67,7 +71,7 @@ typedef unsigned long long h5sf_u64;
 #define H5SF_VERSION      1
 #define H5SF_LINE         64ul          /* bytes in a write-combining line */
 #define H5SF_WINDOW       0x10000ul     /* the aliased section: XP's allocation granularity */
-#define H5SF_GUARD_VIEWS  1ul           /* views mapped past the ring's end */
+#define H5SF_GUARD_VIEWS  1ul           /* views mapped past the ring's end (slack: nothing faults there) */
 #define H5SF_DEF_CAP      16384ul
 #define H5SF_DEF_SLICE    896ul         /* L: 14 lines, under the ~940 B measured on .124 */
 #define H5SF_MIN_FENCE    16l           /* a FX_GLIDE_FENCE_LIMIT below this is clamped up */
@@ -154,8 +158,8 @@ typedef struct {
   H5SF_WORD *copyPtr;         /* mirror: every byte before it is on the card */
   long delta;                 /* card address - mirror address, bytes */
   unsigned long cap;          /* bytes */
-  unsigned long keep;         /* bytes: the cap copies down to this (cap - slice; 0: everything) */
-  unsigned long slice;        /* bytes, at least a line */
+  unsigned long keep;         /* bytes the cap leaves behind: P1 arms 0 (everything, to a packet's end) */
+  unsigned long slice;        /* bytes, at least a line: P2's, logged only in P1 */
   unsigned long window;       /* aliased: H5SF_WINDOW; plain: 0 */
   long fenceLimit;            /* the real FX_GLIDE_FENCE_LIMIT, dwords: the card-side 64K rule */
   long sinceFence;            /* dwords stored on the card since its last fence */
@@ -242,7 +246,7 @@ static unsigned long h5sfCapMax(unsigned long fifoSize, unsigned long window)
   return m;
 }
 
-/* views of the aliased section: the ring, rounded up, and the guard */
+/* views of the aliased section: the ring, rounded up, and one past its end */
 static unsigned long h5sfViews(unsigned long fifoSize, unsigned long window)
 {
   return (fifoSize + window - 1) / window + H5SF_GUARD_VIEWS;
@@ -268,10 +272,11 @@ static int h5sfRefusal(const h5sf_cfg *c, const h5sf_env *e)
 }
 
 /* The cap at a room check. [copy, fp) is the backlog (addresses). Returns the new copy
- * position: copy itself when the backlog is within the cap; fp when keep is 0 (a cap no
- * larger than the slice copies everything); else the last line boundary that leaves at
- * least `keep` bytes behind - never past fp, never before copy. With keep = cap - slice and
- * slice at least a line, what is left is under keep + a line, so within the cap. */
+ * position: copy itself when the backlog is within the cap; fp when keep is 0 - P1 arms
+ * with keep 0, so its cap copies everything, to fifoPtr, a packet's end; else (P2's
+ * trickle) the last line boundary that leaves at least `keep` bytes behind - never past fp,
+ * never before copy, and possibly inside a packet. With keep = cap - slice and slice at
+ * least a line, what is left is under keep + a line, so within the cap. */
 static unsigned long h5sfCapEnd(unsigned long copy, unsigned long fp, unsigned long cap,
                                 unsigned long keep)
 {

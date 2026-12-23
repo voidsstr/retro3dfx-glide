@@ -70,7 +70,8 @@ static sfgWriteProc  sfgWrite;
 static int      sfgCfgRead;          /* the environment was read (once per process) */
 static h5sf_cfg sfgCfg;
 static char     sfgLog[MAX_PATH + 1];
-static HANDLE   sfgSection;          /* the aliased mirror's section, while mapped */
+
+#define SFG_KNOB 64                  /* the longest knob value kept, with its NUL */
 
 static void
 sfgApi(void)
@@ -90,21 +91,50 @@ sfgApi(void)
   sfgWrite  = (sfgWriteProc) GetProcAddress(k32, "WriteFile");
 }
 
+/* One knob, copied out before the next hwcGetenv call. hwcGetenv answers every value it
+ * reads from the registry in ONE static buffer (minihwc's strval): four calls handed to one
+ * h5sfConfigure call would all point at whichever value was read last, and C does not say
+ * which that is. A value too long for `buf` becomes "?" - refused (the mode) or a bad knob
+ * (CAP/SLICE/ALIAS, logged as badknob=1) - never a value cut short. NULL: absent. */
+static const char *
+sfgKnob(const char *name, char *buf)
+{
+  const char *v = hwcGetenv(name);
+  int i;
+  if (!v)
+    return NULL;
+  for (i = 0; i < SFG_KNOB - 1 && v[i]; i++)   /* no strncpy: the import table stays 094k's */
+    buf[i] = v[i];
+  if (v[i]) {                                  /* longer than SFG_KNOB - 1 */
+    buf[0] = '?';
+    i = 1;
+  }
+  buf[i] = 0;
+  return buf;
+}
+
 static void
 sfgReadCfg(void)
 {
-  const char *log;
+  static char mode[SFG_KNOB], slice[SFG_KNOB], cap[SFG_KNOB], alias[SFG_KNOB];
+  const char *m, *s, *c, *a, *log;
   if (sfgCfgRead)
     return;
   sfgCfgRead = 1;
-  h5sfConfigure(&sfgCfg, hwcGetenv("FX_GLIDE_SHADOWFIFO"), hwcGetenv("FX_GLIDE_SHADOWFIFO_SLICE"),
-                hwcGetenv("FX_GLIDE_SHADOWFIFO_CAP"), hwcGetenv("FX_GLIDE_SHADOWFIFO_ALIAS"));
+  m = sfgKnob("FX_GLIDE_SHADOWFIFO", mode);
+  s = sfgKnob("FX_GLIDE_SHADOWFIFO_SLICE", slice);
+  c = sfgKnob("FX_GLIDE_SHADOWFIFO_CAP", cap);
+  a = sfgKnob("FX_GLIDE_SHADOWFIFO_ALIAS", alias);
+  h5sfConfigure(&sfgCfg, m, s, c, a);
+  /* the knobs are parsed; the log's path is the last hwcGetenv answer read */
   log = hwcGetenv("FX_GLIDE_SHADOWFIFO_LOG");
   sfgLog[0] = 0;
   if (log && *log) {
     int i;
-    for (i = 0; i < MAX_PATH && log[i]; i++)   /* no strncpy: the import table stays 094k's */
+    for (i = 0; i < MAX_PATH && log[i]; i++)
       sfgLog[i] = log[i];
+    if (log[i])                                /* longer than MAX_PATH: no log, never a cut path */
+      i = 0;
     sfgLog[i] = 0;
   }
 }
@@ -146,10 +176,6 @@ sfgFree(GrGC *gc)
       sfgVfree(gc->sf.viewBase, 0, MEM_RELEASE);
     }
   }
-  if (sfgSection) {
-    CloseHandle(sfgSection);
-    sfgSection = NULL;
-  }
   gc->sf.viewBase = NULL;
   gc->sf.views = 0;
   gc->sf.mirror = NULL;
@@ -158,15 +184,19 @@ sfgFree(GrGC *gc)
 /* The aliased mirror: one 64 KB section mapped `views` times back to back. An
  * address range is reserved to find room, released, and the views are mapped
  * into it; another thread can take the range in between, so a failure is
- * undone and tried again elsewhere. 0, or a refusal. */
+ * undone and tried again elsewhere. 0, or a refusal.
+ * The section's handle is closed before this returns, whatever happened: the
+ * views hold the section (Win32 keeps a mapping object until its last view
+ * and its last handle are gone, in either order). No handle outlives the open,
+ * so no other context's open, refusal or close can close it or lose it. */
 static int
 sfgAllocAliased(GrGC *gc, unsigned long views)
 {
-  int tries;
+  int tries, r = H5SF_R_VIEWS;
   unsigned long i;
+  HANDLE section = sfgMap(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, H5SF_WINDOW, NULL);
 
-  sfgSection = sfgMap(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, H5SF_WINDOW, NULL);
-  if (!sfgSection)
+  if (!section)
     return H5SF_R_SECTION;
   for (tries = 0; tries < H5SF_ALIAS_TRIES; tries++) {
     char *base = (char *) sfgValloc(NULL, views * H5SF_WINDOW, MEM_RESERVE, PAGE_NOACCESS);
@@ -175,7 +205,7 @@ sfgAllocAliased(GrGC *gc, unsigned long views)
       break;
     sfgVfree(base, 0, MEM_RELEASE);
     for (i = 0; i < views; i++) {
-      if (sfgView(sfgSection, FILE_MAP_WRITE, 0, 0, H5SF_WINDOW, base + i * H5SF_WINDOW)
+      if (sfgView(section, FILE_MAP_WRITE, 0, 0, H5SF_WINDOW, base + i * H5SF_WINDOW)
           != (LPVOID) (base + i * H5SF_WINDOW)) {
         ok = 0;
         break;
@@ -187,19 +217,24 @@ sfgAllocAliased(GrGC *gc, unsigned long views)
       volatile FxU32 *mid   = (volatile FxU32 *) (base + (views / 2) * H5SF_WINDOW);
       gc->sf.viewBase = base;
       gc->sf.views = views;
-      /* the proof: what view 0 holds, every view holds */
+      /* the proof: what view 0 holds, every view holds (on a failure the views stay
+       * recorded, and the caller's sfgFree unmaps them) */
       first[0] = 0x5AD0F1F0ul;
       first[16383] = 0x0F1F05ADul;
-      if (last[0] != 0x5AD0F1F0ul || mid[16383] != 0x0F1F05ADul || last[16383] != 0x0F1F05ADul)
-        return H5SF_R_PROOF;
-      first[0] = 0;
-      first[16383] = 0;
-      return H5SF_R_NONE;
+      if (last[0] != 0x5AD0F1F0ul || mid[16383] != 0x0F1F05ADul || last[16383] != 0x0F1F05ADul) {
+        r = H5SF_R_PROOF;
+      } else {
+        first[0] = 0;
+        first[16383] = 0;
+        r = H5SF_R_NONE;
+      }
+      break;
     }
     while (i-- > 0)
       sfgUnview(base + i * H5SF_WINDOW);
   }
-  return H5SF_R_VIEWS;
+  CloseHandle(section);
+  return r;
 }
 
 /* grSstWinOpen, after a successful fullscreen open and its own commands */
@@ -254,7 +289,8 @@ _grShadowOpen(GrGC *gc)
       if (r == H5SF_R_NONE)
         gc->sf.mirror = (FxU32 *) gc->sf.viewBase;
     } else {
-      /* a page-aligned block (the card FIFO at 0x18000 is page-aligned too) and one guard page */
+      /* a page-aligned block (the card FIFO at 0x18000 is page-aligned too) and one more
+       * page, read-write like the rest: slack past the ring's end, not a guard */
       void *p = sfgValloc(NULL, e.fifoSize + 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
       if (!p)
         r = H5SF_R_PLAIN;
