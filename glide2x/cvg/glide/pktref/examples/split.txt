@@ -18,7 +18,8 @@ v 100 97 r=24 g=34 b=44 ooz=15
 v 104 97 r=25 g=35 b=45 ooz=16
 v 106 98 r=26 g=36 b=46 ooz=17
 poly
-# room for three vertices (4 + 3 x 16 bytes): Glide sends 3, asks for room, sends 2
+# 52 bytes of room. Unpacked (24-byte vertices) that is 4 + 2 x 24: Glide sends 2, asks for
+# room, sends 3. Packed (16-byte vertices) 4 + 3 x 16: it sends 3, asks, sends 2
 room 52
 refill 4096
 v 0 0 r=1 g=2 b=3 ooz=1

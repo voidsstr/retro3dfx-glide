@@ -1,37 +1,55 @@
-layout paramIndex=0x0f cull=0 paramMask=0x10003c00 cullStripHdr=0x12003c03 triPacketHdr=0x12003cc3 vertexBytes=20 triBytes=60 dataList=3,7,6,8
+layout paramIndex=0x0f cull=0 paramMask=0x00003c00 cullStripHdr=0x02003c03 triPacketHdr=0x02003cc3 vertexBytes=32 triBytes=96 dataList=3,4,5,7,6,8 serial=+2
 draw 1 tri 3
-word 0x12003cc3
+word 0x02003cc3
 word 0x41200000
 word 0x41200000
-word 0xffff8000
+word 0x437f0000
+word 0x43000000
+word 0x00000000
+word 0x437f0000
 word 0x447a0000
 word 0x3f800000
 word 0x42c80000
 word 0x41200000
-word 0x8000ff00
+word 0x00000000
+word 0x437f0000
+word 0x00000000
+word 0x43000000
 word 0x44fa0000
 word 0x3f000000
 word 0x41200000
 word 0x42c80000
-word 0x000000ff
+word 0x00000000
+word 0x00000000
+word 0x437f0000
+word 0x00000000
 word 0x453b8000
 word 0x3e800000
-done 1 words=16 room=1048512
+done 1 words=25 room=1048476
 draw 2 poly 3
-word 0x12403ccb
+word 0x02403ccb
 word 0x41200000
 word 0x41200000
-word 0xffff8000
+word 0x437f0000
+word 0x43000000
+word 0x00000000
+word 0x437f0000
 word 0x447a0000
 word 0x3f800000
 word 0x42c80000
 word 0x41200000
-word 0x8000ff00
+word 0x00000000
+word 0x437f0000
+word 0x00000000
+word 0x43000000
 word 0x44fa0000
 word 0x3f000000
 word 0x41200000
 word 0x42c80000
-word 0x000000ff
+word 0x00000000
+word 0x00000000
+word 0x437f0000
+word 0x00000000
 word 0x453b8000
 word 0x3e800000
-done 2 words=16 room=1048448
+done 2 words=25 room=1048376

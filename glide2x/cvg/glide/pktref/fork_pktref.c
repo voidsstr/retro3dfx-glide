@@ -16,6 +16,11 @@
 ** a zeroed GrGC whose only live fields are the command transport and the
 ** state the draw path reads (paramIndex, cull_mode).
 **
+** It also holds Glide to fxV2XGetTransport's promise (gsst.c): around every
+** state change it compares the three fields the transport points at
+** (paramMask, cullStripHdr, the vertex size) and the state serial, prints how
+** often the serial moved, and exits 3 if a field changed and it did not.
+**
 ** Same licence as the Glide source in this tree (glide_license.txt).
 */
 #include <stdio.h>
@@ -153,8 +158,44 @@ pkt_field(const char* name)
   return -1;
 }
 
+/* [retro3dfx voodoo2] what fxV2XGetTransport hands a caller: the three fields
+ * it points at, and the serial that must move when any of them changes */
+typedef struct {
+  FxU32 paramMask, cullStripHdr, serial;
+  FxI32 vertexBytes;
+} pkt_xstate;
+
 static void
-pkt_layout(FxU32 idx)
+pkt_xsnap(pkt_xstate* s)
+{
+  s->paramMask    = pkt_gc.cmdTransportInfo.paramMask;
+  s->cullStripHdr = pkt_gc.cmdTransportInfo.cullStripHdr;
+  s->vertexBytes  = _GlideRoot.curVertexSize;
+  s->serial       = _grV2XSerial;
+}
+
+/* 0, or 3 with the field that changed while the serial stood still */
+static int
+pkt_xcheck(int lineNo, const pkt_xstate* b, const pkt_xstate* a)
+{
+  const char* what = NULL;
+  unsigned long was = 0, now = 0;
+  if (a->serial != b->serial) return 0;
+  if (a->paramMask != b->paramMask)
+    what = "paramMask", was = b->paramMask, now = a->paramMask;
+  else if (a->cullStripHdr != b->cullStripHdr)
+    what = "cullStripHdr", was = b->cullStripHdr, now = a->cullStripHdr;
+  else if (a->vertexBytes != b->vertexBytes)
+    what = "vertexBytes", was = (unsigned long)b->vertexBytes, now = (unsigned long)a->vertexBytes;
+  if (what == NULL) return 0;
+  fflush(stdout);
+  fprintf(stderr, "fork_pktref: line %d: !!! %s changed 0x%08lx -> 0x%08lx and the state "
+          "serial did not move (fxV2XGetTransport's stateSerial)\n", lineNo, what, was, now);
+  return 3;
+}
+
+static void
+pkt_layout(FxU32 idx, FxU32 moved)
 {
   const int* d = pkt_gc.tsuDataList;
   printf("layout paramIndex=0x%02lx cull=%lu paramMask=0x%08lx cullStripHdr=0x%08lx"
@@ -166,7 +207,18 @@ pkt_layout(FxU32 idx)
          (long)_GlideRoot.curVertexSize, (long)_GlideRoot.curTriSize);
   if (*d == 0) printf("-");
   for (; *d != 0; d++) printf("%s%d", (d == pkt_gc.tsuDataList) ? "" : ",", *d >> 2);
-  printf("\n");
+  printf(" serial=+%lu\n", (unsigned long)moved);
+}
+
+/* cull=<C> or cull <C>: a GrCullMode_t, by name or number */
+static int
+pkt_cull(const char* s, long* cull)
+{
+  if (strcmp(s, "disable") == 0) *cull = GR_CULL_DISABLE;
+  else if (strcmp(s, "negative") == 0) *cull = GR_CULL_NEGATIVE;
+  else if (strcmp(s, "positive") == 0) *cull = GR_CULL_POSITIVE;
+  else if (!pkt_long(s, cull) || *cull < 0 || *cull > 2) return 0;
+  return 1;
 }
 
 int
@@ -214,6 +266,8 @@ main(int argc, char** argv)
     if (strcmp(argv2[0], "state") == 0) {
       FxU32 idx = 0;
       long cull = GR_CULL_DISABLE;
+      pkt_xstate b, a;
+      int bad;
       for (i = 1; i < argc2; i++) {
         char* eq = strchr(argv2[i], '=');
         if (eq == NULL) return pkt_die(lineNo, "expected key=value", argv2[i]);
@@ -222,18 +276,31 @@ main(int argc, char** argv)
           if (!pkt_param_index(eq, &idx) || idx > 0xFF)
             return pkt_die(lineNo, "bad paramIndex", eq);
         } else if (strcmp(argv2[i], "cull") == 0) {
-          if (strcmp(eq, "disable") == 0) cull = GR_CULL_DISABLE;
-          else if (strcmp(eq, "negative") == 0) cull = GR_CULL_NEGATIVE;
-          else if (strcmp(eq, "positive") == 0) cull = GR_CULL_POSITIVE;
-          else if (!pkt_long(eq, &cull) || cull < 0 || cull > 2)
-            return pkt_die(lineNo, "bad cull", eq);
+          if (!pkt_cull(eq, &cull)) return pkt_die(lineNo, "bad cull", eq);
         } else return pkt_die(lineNo, "unknown state key", argv2[i]);
       }
+      pkt_xsnap(&b);
       pkt_gc.state.paramIndex = idx;
       pkt_gc.state.cull_mode = (GrCullMode_t)cull;
       _grRebuildDataList();               /* Glide's own: list, mask, headers */
-      pkt_layout(idx);
+      pkt_xsnap(&a);
+      pkt_layout(idx, a.serial - b.serial);
+      if ((bad = pkt_xcheck(lineNo, &b, &a)) != 0) return bad;
       haveState = 1;
+    } else if (strcmp(argv2[0], "cull") == 0) {
+      /* the public call: grCullMode sets the mode and rewrites the headers
+       * through _grUpdateTriPacketHdr, keeping the parameter list */
+      long cull;
+      pkt_xstate b, a;
+      int bad;
+      if (!haveState) return pkt_die(lineNo, "a cull line before any state line", NULL);
+      if ((argc2 != 2) || !pkt_cull(argv2[1], &cull))
+        return pkt_die(lineNo, "expected cull disable|negative|positive", NULL);
+      pkt_xsnap(&b);
+      grCullMode((GrCullMode_t)cull);
+      pkt_xsnap(&a);
+      pkt_layout(pkt_gc.state.paramIndex, a.serial - b.serial);
+      if ((bad = pkt_xcheck(lineNo, &b, &a)) != 0) return bad;
     } else if ((strcmp(argv2[0], "room") == 0) || (strcmp(argv2[0], "refill") == 0)) {
       long n;
       if ((argc2 != 2) || !pkt_long(argv2[1], &n) || (n < 0) || (n > (1L << 30)))

@@ -8,6 +8,12 @@
 #           -O2 -ffast-math -march=pentium): the DLL's arithmetic; run it under Wine
 #   check   native, then every examples/*.txt against examples/*.out (fork_pktref)
 #           and examples/*.seq.out (fork_pktref_seq); exit 1 on any difference
+# The colour form is the one define in DEFS below, written once so that a tool can
+# set it (retro-agent voodoo2/tools/pktref_build.sh). As shipped it is 0, the
+# configuration Makefile.mingw builds: R, G, B and A each a float word, no packed-
+# colour bit; RGBA_COMP is then not even defined, so fork_pktref_seq computes what
+# fork_pktref does. Set to 1 it builds the packed form of fork 9b594e6 and earlier
+# (one ARGB word), and check compares examples/*.packed.out and *.packed.seq.out.
 # The three files are compiled from copies, beside an fxinline.h written for that
 # compiler by the fork's own fxgasm_cross.sh. The tree's fxinline.h is gitignored
 # and exists only after a DLL build; it is never read here.
@@ -22,10 +28,12 @@ WHAT=${1:-native}
 OUT=${2:-$HERE/out}
 mkdir -p "$OUT"
 # the C-trisetup variant's defines (Makefile.mingw without USE_X86), less FX_DLL_ENABLE
-DEFS="-DGLIDE_HW_TRI_SETUP=1 -DGLIDE_PACKED_RGB=1 -DGLIDE_TRI_CULLING=1 -DGLIDE_DEFAULT_GAMMA=1.3f
+DEFS="-DGLIDE_HW_TRI_SETUP=1 -DGLIDE_PACKED_RGB=0 -DGLIDE_TRI_CULLING=1 -DGLIDE_DEFAULT_GAMMA=1.3f
  -DGLIDE_LIB=1 -DGLIDE_BLIT_CLEAR=1 -DGLIDE_CHIP_BROADCAST=1 -DCVG -DGLIDE_USE_C_TRISETUP=1
  -DUSE_PACKET_FIFO=1 -DGLIDE_PACKET3_TRI_SETUP=1 -DGLIDE_SPLASH -DNDEBUG"
 INC="-I$SRC -I$CVG/incsrc -I$CVG/init -I$SW/fxmisc -I$SW/newpci/pcilib -I$SW/fxmemmap"
+# which recorded outputs check compares: the colour form the define above builds
+case $DEFS in *PACKED_RGB=1*) FORM=packed EXT=packed. ;; *) FORM=unpacked EXT= ;; esac
 
 stage() { # <dir> <cc> <flags...> - copies of the three files, and fxinline.h for <cc>
   d=$1 cc=$2; shift 2
@@ -97,8 +105,9 @@ case $WHAT in win32|all)
 esac
 case $WHAT in check)
   ok=0 bad=0
+  echo "colour: $FORM (examples/*.${EXT}out, examples/*.${EXT}seq.out)"
   for t in "$HERE"/examples/*.txt; do
-    for v in fork_pktref:out fork_pktref_seq:seq.out; do
+    for v in fork_pktref:${EXT}out fork_pktref_seq:${EXT}seq.out; do
       exp="${t%.txt}.${v#*:}"
       if "$OUT/${v%%:*}" < "$t" | cmp -s - "$exp"; then ok=$((ok + 1))
       else bad=$((bad + 1)); echo "DIFFERS: ${v%%:*} < $(basename "$t") vs $(basename "$exp")"; fi

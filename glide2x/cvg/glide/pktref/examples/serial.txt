@@ -1,0 +1,27 @@
+# fxV2XGetTransport's state serial: each layout line ends with how often the call moved it.
+# A full rebuild (_grRebuildDataList, then _grUpdateTriPacketHdr) moves it twice
+state paramIndex=rgb|a|ooz|oow cull=disable
+# grCullMode alone rewrites only the headers (_grUpdateTriPacketHdr): once. Its layout is the
+# one a full rebuild with that mode gives (the next state line)
+cull negative
+state paramIndex=rgb|a|ooz|oow cull=negative
+cull positive
+cull disable
+# the same layout again still moves it: a caller re-reads and finds nothing new
+state paramIndex=rgb|a|ooz|oow cull=disable
+# a draw after grCullMode carries the new headers: a fan (the strip header, cull bits on),
+# then an independent triangle of positive area (kept; Glide culls those in software, so its
+# header has the cull-enable bit off), then the same triangle wound the other way (culled)
+cull negative
+v 0 0 r=1 g=2 b=3 a=4 ooz=1 oow=1
+v 0 10 r=5 g=6 b=7 a=8 ooz=2 oow=0.5
+v 10 0 r=9 g=10 b=11 a=12 ooz=3 oow=0.25
+poly
+v 0 0 r=1 g=2 b=3 a=4 ooz=1 oow=1
+v 10 0 r=9 g=10 b=11 a=12 ooz=3 oow=0.25
+v 0 10 r=5 g=6 b=7 a=8 ooz=2 oow=0.5
+tri
+v 0 0 r=1 g=2 b=3 a=4 ooz=1 oow=1
+v 0 10 r=5 g=6 b=7 a=8 ooz=2 oow=0.5
+v 10 0 r=9 g=10 b=11 a=12 ooz=3 oow=0.25
+tri

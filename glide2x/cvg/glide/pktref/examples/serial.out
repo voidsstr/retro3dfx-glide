@@ -1,0 +1,63 @@
+layout paramIndex=0x0f cull=0 paramMask=0x00003c00 cullStripHdr=0x02003c03 triPacketHdr=0x02003cc3 vertexBytes=32 triBytes=96 dataList=3,4,5,7,6,8 serial=+2
+layout paramIndex=0x0f cull=1 paramMask=0x00003c00 cullStripHdr=0x01803c03 triPacketHdr=0x01003cc3 vertexBytes=32 triBytes=96 dataList=3,4,5,7,6,8 serial=+1
+layout paramIndex=0x0f cull=1 paramMask=0x00003c00 cullStripHdr=0x01803c03 triPacketHdr=0x01003cc3 vertexBytes=32 triBytes=96 dataList=3,4,5,7,6,8 serial=+2
+layout paramIndex=0x0f cull=2 paramMask=0x00003c00 cullStripHdr=0x00803c03 triPacketHdr=0x00003cc3 vertexBytes=32 triBytes=96 dataList=3,4,5,7,6,8 serial=+1
+layout paramIndex=0x0f cull=0 paramMask=0x00003c00 cullStripHdr=0x02003c03 triPacketHdr=0x02003cc3 vertexBytes=32 triBytes=96 dataList=3,4,5,7,6,8 serial=+1
+layout paramIndex=0x0f cull=0 paramMask=0x00003c00 cullStripHdr=0x02003c03 triPacketHdr=0x02003cc3 vertexBytes=32 triBytes=96 dataList=3,4,5,7,6,8 serial=+2
+layout paramIndex=0x0f cull=1 paramMask=0x00003c00 cullStripHdr=0x01803c03 triPacketHdr=0x01003cc3 vertexBytes=32 triBytes=96 dataList=3,4,5,7,6,8 serial=+1
+draw 1 poly 3
+word 0x01c03ccb
+word 0x00000000
+word 0x00000000
+word 0x3f800000
+word 0x40000000
+word 0x40400000
+word 0x40800000
+word 0x3f800000
+word 0x3f800000
+word 0x00000000
+word 0x41200000
+word 0x40a00000
+word 0x40c00000
+word 0x40e00000
+word 0x41000000
+word 0x40000000
+word 0x3f000000
+word 0x41200000
+word 0x00000000
+word 0x41100000
+word 0x41200000
+word 0x41300000
+word 0x41400000
+word 0x40400000
+word 0x3e800000
+done 1 words=25 room=1048476
+draw 2 tri 3
+word 0x01003cc3
+word 0x00000000
+word 0x00000000
+word 0x3f800000
+word 0x40000000
+word 0x40400000
+word 0x40800000
+word 0x3f800000
+word 0x3f800000
+word 0x41200000
+word 0x00000000
+word 0x41100000
+word 0x41200000
+word 0x41300000
+word 0x41400000
+word 0x40400000
+word 0x3e800000
+word 0x00000000
+word 0x41200000
+word 0x40a00000
+word 0x40c00000
+word 0x40e00000
+word 0x41000000
+word 0x40000000
+word 0x3f000000
+done 2 words=25 room=1048376
+draw 3 tri 3
+done 3 words=0 room=1048376

@@ -1803,7 +1803,22 @@ GR_ENTRY(grSstWinClose, void, (void))
   - *stateSerial changes whenever Glide rebuilds the packet layout, the
     vertex size or the cull/strip header (_grUpdateParamIndex,
     _grRebuildDataList, _grUpdateTriPacketHdr): re-read *cullStripHdr,
-    *paramMask and *vertexBytes when it has.
+    *paramMask and *vertexBytes when it has. _grUpdateTriPacketHdr, which
+    every rebuild and grCullMode end in, bumps it as its last statement,
+    after it has chosen Glide's own setup proc and written the mask and
+    the headers.
+  - A vertex is the words Glide's own triangle setup sends for the layout
+    in force, in the data list's order: x, y, then each parameter
+    *paramMask names - R, G, B, A, Z (1/z), Wfbi (1/w), W0, S0, T0, W1,
+    S1, T1 - each a float. *vertexBytes = 4 * (2 + the parameter words).
+    The colour is sent UNPACKED in the build Makefile.mingw makes
+    (GLIDE_PACKED_RGB=0, as 3dfx's 3.02.02 does): R, G and B are three
+    words, A one, each the application's float unchanged, and bit 28 of
+    *paramMask (packed colour) is never set. Only a GLIDE_PACKED_RGB=1
+    build sets bit 28, and then R, G, B and A travel as ONE ARGB word.
+    Glide's setup procs for these layouts (xdraw2.inc GLIDE_UNPACK_RGB,
+    the generic walk, and the C setup in gxdraw.c) send the same words
+    in the same order.
   - flags bit 0: the vertex continuation (V2TC) is built in. Then call
     forget() after writing packets and before the next public grDraw*
     call. Without V2TC the bit is clear and forget() does nothing.
@@ -1814,7 +1829,7 @@ typedef struct {
   FxU32**       fifoPtr;       /* the next FIFO dword to write */
   FxI32*        fifoRoom;      /* bytes left before makeRoom is needed */
   const FxU32*  cullStripHdr;  /* sMode << 22 | paramMask | 3 */
-  const FxU32*  paramMask;     /* header bits 21:10 + the packed-colour bit 28 */
+  const FxU32*  paramMask;     /* header bits 21:10; bit 28 only if GLIDE_PACKED_RGB */
   const FxI32*  vertexBytes;   /* bytes per vertex in a packet: (2 + params) * 4 */
   const FxU32*  stateSerial;   /* changes when any of the three above may have */
   FxU32         flags;         /* bit 0: V2TC built in */

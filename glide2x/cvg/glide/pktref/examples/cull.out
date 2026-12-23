@@ -1,4 +1,4 @@
-layout paramIndex=0x04 cull=1 paramMask=0x00001000 cullStripHdr=0x01801003 triPacketHdr=0x010010c3 vertexBytes=12 triBytes=36 dataList=6
+layout paramIndex=0x04 cull=1 paramMask=0x00001000 cullStripHdr=0x01801003 triPacketHdr=0x010010c3 vertexBytes=12 triBytes=36 dataList=6 serial=+2
 draw 1 tri 3
 word 0x010010c3
 word 0x00000000
@@ -13,7 +13,7 @@ word 0x40400000
 done 1 words=10 room=1048536
 draw 2 tri 3
 done 2 words=0 room=1048536
-layout paramIndex=0x04 cull=2 paramMask=0x00001000 cullStripHdr=0x00801003 triPacketHdr=0x000010c3 vertexBytes=12 triBytes=36 dataList=6
+layout paramIndex=0x04 cull=2 paramMask=0x00001000 cullStripHdr=0x00801003 triPacketHdr=0x000010c3 vertexBytes=12 triBytes=36 dataList=6 serial=+2
 draw 3 tri 3
 done 3 words=0 room=1048536
 draw 4 tri 3
@@ -28,10 +28,10 @@ word 0x41200000
 word 0x00000000
 word 0x40000000
 done 4 words=10 room=1048496
-layout paramIndex=0x04 cull=0 paramMask=0x00001000 cullStripHdr=0x02001003 triPacketHdr=0x020010c3 vertexBytes=12 triBytes=36 dataList=6
+layout paramIndex=0x04 cull=0 paramMask=0x00001000 cullStripHdr=0x02001003 triPacketHdr=0x020010c3 vertexBytes=12 triBytes=36 dataList=6 serial=+2
 draw 5 tri 3
 done 5 words=0 room=1048496
-layout paramIndex=0x04 cull=1 paramMask=0x00001000 cullStripHdr=0x01801003 triPacketHdr=0x010010c3 vertexBytes=12 triBytes=36 dataList=6
+layout paramIndex=0x04 cull=1 paramMask=0x00001000 cullStripHdr=0x01801003 triPacketHdr=0x010010c3 vertexBytes=12 triBytes=36 dataList=6 serial=+2
 draw 6 poly 3
 word 0x01c010cb
 word 0x00000000
