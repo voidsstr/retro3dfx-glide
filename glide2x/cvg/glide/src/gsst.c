@@ -1779,10 +1779,15 @@ GR_ENTRY(grSstWinClose, void, (void))
 
   The contract:
   - NULL when abiWanted is not 1; when no window is open (before
-    grSstWinOpen, after grSstWinClose); when SSTV2_CMDFIFO_NOHOLES is
-    set, read as sst1InitCmdFifo reads it, because a header written
-    last needs the chip's hole counting (spec 11.3.1.2); and when
-    FX_V2_CMD_TRANSPORT=0 (read once, as Glide 3's switch is).
+    grSstWinOpen, after grSstWinClose); when FX_V2_CMD_TRANSPORT=0
+    (read once, as Glide 3's switch is); and unless the CMDFIFO was
+    programmed in the one mode where a header written last is legal:
+    hole counting in a CMDFIFO held in memory (spec 11.3.1.2), i.e.
+    fbiInit7 bits 8 and 9 set and bit 10 clear, as the init code
+    recorded what it wrote (init/util.c sst1InitCmdFifoMode).
+    SSTV2_CMDFIFO_NOHOLES sets bit 10; SSTV2_CMDFIFO_DIRECT clears
+    bit 9, so the stream runs out of the internal FIFOs (spec 5.59),
+    where the spec describes no hole counting.
   - The struct is 44 bytes on Win32, in this order (pinned below). Its
     pointers are those of the gc current at the call and are valid from
     grSstWinOpen to grSstWinClose: fetch again after an open or a
@@ -1856,7 +1861,7 @@ GR_ENTRY(fxV2XGetTransport, const FxV2XTransport*, (FxU32 abiWanted))
   }
   if ((abiWanted != 1) || !_grV2XMode) return NULL;
   if ((gc == NULL) || !gc->open) return NULL;
-  if (GETENV("SSTV2_CMDFIFO_NOHOLES") != NULL) return NULL;
+  if (sst1InitCmdFifoMode(gc->reg_ptr) != (SST_EN_CMDFIFO | SST_EN_CMDFIFO_OFFSCREEN)) return NULL;
 
   t.abi          = 1;
   t.size         = sizeof(t);

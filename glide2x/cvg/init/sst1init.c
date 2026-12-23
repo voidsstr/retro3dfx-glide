@@ -557,6 +557,7 @@ FX_EXPORT FxBool FX_CSTYLE sst1InitRegisters(FxU32 *sstbase)
     ISET(sst->fbiInit6, SST_FBIINIT6_DEFAULT);
     sst1CurrentBoard->fbiInit6 = SST_FBIINIT6_DEFAULT;
     ISET(sst->fbiInit7, SST_FBIINIT7_DEFAULT);
+    sst1InitNoteCmdFifoMode(sstbase, SST_FBIINIT7_DEFAULT);  /* [retro3dfx voodoo2] WP8 */
     sst1InitIdleFBINoNOP(sstbase);  // Wait until init regs are reset
 
     // Enable writes to the FBIINIT registers and allow pushes onto PCI FIFO
