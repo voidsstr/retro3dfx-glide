@@ -98,12 +98,16 @@ static unsigned long h5sfCopyOut(GrGC *gc, H5SF_WORD *end)
   return total << 2;
 }
 
-/* mode 1: the model learns of a copy that began at t0 (design 5.2, with the feedback) */
-static void h5sfModelCopy(GrGC *gc, h5sf_u64 t0, unsigned long bytes)
+/* mode 1: the model learns of a copy that began at t0 (design 5.2, with the feedback); the
+ * cycles it took are summed for the log line, the trickle's apart from the rest */
+static void h5sfModelCopy(GrGC *gc, h5sf_u64 t0, unsigned long bytes, int trickle)
 {
   const h5sf_u64 t1 = H5SF_TSC();
   const h5sf_u64 before = gc->sf.tDrain;
+  const h5sf_u64 took = (t1 > t0) ? t1 - t0 : 0;
   int slow;
+  if (trickle) gc->sf.cycTrickle += took; else gc->sf.cycOther += took;
+  gc->sf.timedCopies++;
   gc->sf.tDrain = h5sfAfterCopy(before, t0, t1, bytes, gc->sf.cpb16, gc->sf.leadCyc, &slow);
   gc->sf.tReady = h5sfReady(gc->sf.tDrain, gc->sf.leadCyc, gc->sf.lineCyc);
   if (slow) gc->sf.slowCopies++;
@@ -119,7 +123,7 @@ static unsigned long h5sfCopy(GrGC *gc, H5SF_WORD *end)
   if (!gc->sf.trickle) return h5sfCopyOut(gc, end);
   t0 = H5SF_TSC();
   b = h5sfCopyOut(gc, end);
-  h5sfModelCopy(gc, t0, b);
+  h5sfModelCopy(gc, t0, b, 0);
   return b;
 }
 
@@ -215,7 +219,7 @@ static void h5sfTrickle(GrGC *gc, H5SF_WORD *fp)
   H5SF_TRICKLE_BEGIN(gc, budget, out, now);
   b = h5sfCopyOut(gc, (H5SF_WORD *) (base + endOff));
   H5SF_TRICKLE_END(gc, b);
-  h5sfModelCopy(gc, now, b);
+  h5sfModelCopy(gc, now, b, 1);
   h5sfRingDrop(&gc->sf, endOff);
   gc->sf.bytes[H5SF_D_TRICKLE] += b;
   gc->sf.drains[H5SF_D_TRICKLE]++;

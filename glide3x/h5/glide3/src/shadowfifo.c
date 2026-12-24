@@ -382,6 +382,8 @@ _grShadowOpen(GrGC *gc)
   gc->sf.disarm = H5SF_X_NONE;
   gc->sf.trickle = 0;
   gc->sf.trickleMisses = gc->sf.slowCopies = gc->sf.maxRing = 0;
+  gc->sf.cycTrickle = gc->sf.cycOther = 0;
+  gc->sf.timedCopies = 0;
   gc->sf.lead = gc->sf.bw = gc->sf.tscMhz = 0;
   gc->sf.cpb16 = gc->sf.bpc16 = gc->sf.leadCyc = gc->sf.lineCyc = 0;
   gc->sf.requested = 1;

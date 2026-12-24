@@ -49,6 +49,17 @@
 ** packet larger than a slice, or rdtsc before tReady (when the model next has
 ** a line of room) returns with at most one rdtsc. No locked instruction and no
 ** system call, ever; one rdtsc a room check and two a copy, mode 1 only.
+** A trickle copy ends on a packet end, so usually mid-line: its tail can wait
+** in a write-combining buffer until the next copy, and the fence every sync
+** drain ends with (h5sfDrainAll, whenever a card store came since the last
+** fence) is what puts it on the bus before an uncached read, an LFB access, a
+** swap or the close. That fence is not redundant in mode 1: it is the only
+** flush a trickle's tail gets.
+** The feedback cannot tell a bus stall from CPU time spent inside the copy:
+** where the copy call itself is slow (the re-calibration's world B, ~600
+** cycles a copy) nearly every small copy reads slow, so slow_copies against
+** trickle_copies, and cyc_trickle against bytes_trickle, are themselves a
+** reading of the per-copy cost (the log line carries both).
 ** A card-side fence also comes before fenceLimit dwords have been copied
 ** since the last one (the hole counter's 64K rule, as GR_CHECK_FOR_FENCE). A lost context discards: nothing is copied, and
 ** a writer that keeps writing (MakeRoom makes no room then) is kept inside the
@@ -92,8 +103,12 @@
 **                              v2 (094n) appends lead= bw= tsc= (MHz,
 **                              measured) bytes_trickle= bytes_sync=
 **                              trickle_copies= trickle_misses= slow_copies=
-**                              maxring=; every v1 field keeps its meaning
-**                              (bytes_sites counts the trickle too).
+**                              maxring= cyc_trickle= cyc_other=
+**                              timed_copies= (TSC cycles summed over the
+**                              trickle's copies and over every other timed
+**                              copy, and how many copies were timed); every
+**                              v1 field keeps its meaning (bytes_sites
+**                              counts the trickle too).
 */
 #ifndef H5SHADOW_H
 #define H5SHADOW_H
@@ -233,6 +248,9 @@ typedef struct {
   unsigned long trickleMisses;  /* room checks with a line to copy whose first packet end was past the budget */
   unsigned long slowCopies;   /* copies the feedback found slow (the buffers were full) */
   unsigned long maxRing;      /* the most packet ends held at once */
+  h5sf_u64 cycTrickle;        /* TSC cycles, summed over the trickle's copies (t1 - t0) */
+  h5sf_u64 cycOther;          /* the same over every other timed copy (cap, alias, sync, wrap) */
+  unsigned long timedCopies;  /* copies timed (both kinds) */
   /* the mirror and what it replaced */
   H5SF_WORD *cardStart;       /* the card's fifoStart */
   H5SF_WORD *mirror;          /* the mirror's fifoStart */
@@ -526,7 +544,8 @@ static void h5sfPutKV(h5sf_out *o, const char *k, h5sf_u64 v) { h5sfPutS(o, " ")
  * detach. Bytes "sites" are every drain type but cap and alias, "forced" those two (v1's
  * split, kept). v2 appends mode 1's: the knobs (lead, bw, the measured TSC MHz) and P2's
  * split - bytes_trickle (the room checks' trickle) against bytes_sync (every other site:
- * the sync points, the wrap, MakeRoom) and bytes_forced - then the trickle's counters. */
+ * the sync points, the wrap, MakeRoom) and bytes_forced - then the trickle's counters and the
+ * cycles its timed copies took. */
 static unsigned h5sfFormat(char *buf, unsigned size, const h5sf_state *s, const h5sf_cfg *c,
                            const char *why, unsigned long pid)
 {
@@ -575,6 +594,9 @@ static unsigned h5sfFormat(char *buf, unsigned size, const h5sf_state *s, const 
   h5sfPutKV(&o, "trickle_misses", s->trickleMisses);
   h5sfPutKV(&o, "slow_copies", s->slowCopies);
   h5sfPutKV(&o, "maxring", s->maxRing);
+  h5sfPutKV(&o, "cyc_trickle", s->cycTrickle);
+  h5sfPutKV(&o, "cyc_other", s->cycOther);
+  h5sfPutKV(&o, "timed_copies", s->timedCopies);
   h5sfPutS(&o, "\r\n");
   *o.p = 0;
   return (unsigned) (o.p - buf);
