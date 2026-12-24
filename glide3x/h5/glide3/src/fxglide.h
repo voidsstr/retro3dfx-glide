@@ -3446,7 +3446,7 @@ void _grFifoStatClose(GrGC *gc, int reopen); /* [retro3dfx FIFOSTAT] */
 void _grFifoStatDetach(int processExit); /* [retro3dfx FIFOSTAT] */
 #endif /* [retro3dfx FIFOSTAT] */
 
-/* [retro3dfx SHADOWFIFO] FX_GLIDE_SHADOWFIFO=2|3: the shadow command FIFO (h5shadow.h, h5shadowx.h, */
+/* [retro3dfx SHADOWFIFO] FX_GLIDE_SHADOWFIFO=1|2|3: the shadow command FIFO, 1 with the trickle (h5shadow.h, h5shadowx.h, */
 /* [retro3dfx SHADOWFIFO] shadowfifo.c). Off (unset or 0), _grShadowArmed is 0: a sync point's H5SF_DRAIN */
 /* [retro3dfx SHADOWFIFO] and a packet end's H5SF_PACKET_END are one test of it, hinted not-taken, the room */
 /* [retro3dfx SHADOWFIFO] hook rides in GR_CHECK_FOR_FENCE's rare branch, and every card store is 094k's. */

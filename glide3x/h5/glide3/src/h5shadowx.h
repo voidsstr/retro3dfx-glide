@@ -1,7 +1,8 @@
 /*
 ** h5shadowx.h - [retro3dfx SHADOWFIFO] the shadow FIFO's transport engine:
 ** the copy-out, the drains, the cap, the alias window, the wrap, the lost
-** context and arming/disarming. See h5shadow.h for what it does and why.
+** context, arming/disarming and (mode 1, 094n) the trickle and its model.
+** See h5shadow.h for what it does and why.
 **
 ** Pure C: no #include, no Win32. It is written against Glide's own names -
 ** GrGC, gc->cmdTransportInfo, gc->lostContext, gc->sf,
@@ -14,7 +15,11 @@
 ** The defaults are a volatile 32-bit store and a locked xchg on a cached
 ** variable with a "memory" clobber, so the compiler can move no card store
 ** across a fence (stock P6FENCE has no clobber; nothing here relies on it).
-** A host harness defines both first, to record them.
+** H5SF_TSC() is mode 1's clock: rdtsc (Pentium and later; the glue refuses
+** mode 1 where CPUID reports no TSC), read only while the trickle is armed.
+** A host harness defines all three first, to record them and to run a
+** simulated clock, and may define H5SF_TRICKLE_BEGIN/END and H5SF_COPY_TIMED
+** (empty here) to watch each trickle copy and each timed copy.
 */
 #ifndef H5SHADOWX_H
 #define H5SHADOWX_H
@@ -28,6 +33,18 @@ static volatile long h5sfFencer;
   do { long __h5sfT = 0; \
        __asm__ __volatile__("xchgl %0, %1" : "+r" (__h5sfT), "+m" (h5sfFencer) : : "memory"); \
   } while (0)
+#endif
+#ifndef H5SF_TSC
+#define H5SF_TSC() ((h5sf_u64) __builtin_ia32_rdtsc())
+#endif
+#ifndef H5SF_TRICKLE_BEGIN
+#define H5SF_TRICKLE_BEGIN(__gc, __budget, __out, __now) do { } while (0)
+#endif
+#ifndef H5SF_TRICKLE_END
+#define H5SF_TRICKLE_END(__gc, __bytes) do { } while (0)
+#endif
+#ifndef H5SF_COPY_TIMED
+#define H5SF_COPY_TIMED(__gc, __t0, __t1, __bytes, __before, __slow) do { } while (0)
 #endif
 
 /* contexts armed now; every hook tests this first, so off costs a load and a branch */
@@ -50,9 +67,9 @@ static void h5sfFence(GrGC *gc)
 
 /* Copy [copyPtr, end) to the card in order, once. The hole counter's rule, as Glide's own
  * GR_CHECK_FOR_FENCE keeps it: fewer than fenceLimit dwords between two fences, so a fence
- * comes after every fenceLimit - 1. end is never past fifoPtr (the callers pass fifoPtr or a
- * cap end below it). Returns the bytes copied. */
-static unsigned long h5sfCopy(GrGC *gc, H5SF_WORD *end)
+ * comes after every fenceLimit - 1 - the only fence a trickle copy can make. end is never past
+ * fifoPtr (the callers pass fifoPtr, or a packet end below it). Returns the bytes copied. */
+static unsigned long h5sfCopyOut(GrGC *gc, H5SF_WORD *end)
 {
   H5SF_WORD *p = gc->sf.copyPtr;
   const long most = gc->sf.fenceLimit - 1;
@@ -79,6 +96,31 @@ static unsigned long h5sfCopy(GrGC *gc, H5SF_WORD *end)
   }
   gc->sf.copyPtr = end;
   return total << 2;
+}
+
+/* mode 1: the model learns of a copy that began at t0 (design 5.2, with the feedback) */
+static void h5sfModelCopy(GrGC *gc, h5sf_u64 t0, unsigned long bytes)
+{
+  const h5sf_u64 t1 = H5SF_TSC();
+  const h5sf_u64 before = gc->sf.tDrain;
+  int slow;
+  gc->sf.tDrain = h5sfAfterCopy(before, t0, t1, bytes, gc->sf.cpb16, gc->sf.leadCyc, &slow);
+  gc->sf.tReady = h5sfReady(gc->sf.tDrain, gc->sf.leadCyc, gc->sf.lineCyc);
+  if (slow) gc->sf.slowCopies++;
+  H5SF_COPY_TIMED(gc, t0, t1, bytes, before, slow);
+}
+
+/* Every copy but the trickle's own (the cap, the alias window, a sync point, the wrap): in
+ * mode 1 timed, so the model counts every byte sent; in modes 2 and 3 the plain copy. */
+static unsigned long h5sfCopy(GrGC *gc, H5SF_WORD *end)
+{
+  h5sf_u64 t0;
+  unsigned long b;
+  if (!gc->sf.trickle) return h5sfCopyOut(gc, end);
+  t0 = H5SF_TSC();
+  b = h5sfCopyOut(gc, end);
+  h5sfModelCopy(gc, t0, b);
+  return b;
 }
 
 /* a lost context: the card may be the desktop's now - nothing is copied */
@@ -137,12 +179,51 @@ void _grShadowDisarm(GrGC *gc, int why)
   _GlideRoot.environment.fenceLimit = gc->sf.savedFenceLimit;
   gc->sf.on = 0;
   gc->sf.wtAlways = 0;
+  gc->sf.trickle = 0;
+  h5sfRingClear(&gc->sf);
   if (why != H5SF_X_CLOSE) gc->sf.disarm = why;
   if (_grShadowArmed) _grShadowArmed--;
 }
 
+/* Mode 1's site (design 5.1-5.3), at a room check: fp is a packet's end. Record it; then, when
+ * the model has a line of room, copy whole packets - copyPtr to the last packet end inside the
+ * budget (whole lines, at most a slice, never more than L outstanding by the model). The fast
+ * path costs at most one rdtsc. No card fence but the 64K rule's inside h5sfCopyOut (3.3). */
+static void h5sfTrickle(GrGC *gc, H5SF_WORD *fp)
+{
+  char *const base = (char *) gc->cmdTransportInfo.fifoStart;
+  const unsigned long copyOff = (unsigned long) ((char *) gc->sf.copyPtr - base);
+  const unsigned long fpOff = (unsigned long) ((char *) fp - base);
+  unsigned long out, budget, endOff, b;
+  h5sf_u64 now;
+  h5sfRingPush(&gc->sf, copyOff, fpOff);
+  if (fpOff - copyOff < H5SF_LINE) return;              /* under a line: nothing to send yet */
+  if (h5sfRingFirst(&gc->sf, fpOff) - copyOff > gc->sf.slice) {
+    gc->sf.trickleMisses++;                             /* the next packet is larger than a slice: */
+    return;                                             /* the cap or a sync point copies it */
+  }
+  now = H5SF_TSC();
+  if (now < gc->sf.tReady) return;                      /* the model has no line of room yet */
+  out = h5sfOut(gc->sf.tDrain, now, gc->sf.leadCyc, gc->sf.bpc16);
+  budget = h5sfBudget(gc->sf.lead, gc->sf.slice, out, fpOff - copyOff);
+  if (!budget) return;
+  endOff = h5sfRingTake(&gc->sf, copyOff, fpOff, budget);
+  if (endOff <= copyOff) {                              /* no packet ends inside the budget */
+    gc->sf.trickleMisses++;
+    return;
+  }
+  H5SF_TRICKLE_BEGIN(gc, budget, out, now);
+  b = h5sfCopyOut(gc, (H5SF_WORD *) (base + endOff));
+  H5SF_TRICKLE_END(gc, b);
+  h5sfModelCopy(gc, now, b);
+  h5sfRingDrop(&gc->sf, endOff);
+  gc->sf.bytes[H5SF_D_TRICKLE] += b;
+  gc->sf.drains[H5SF_D_TRICKLE]++;
+}
+
 /* The room check's half (GR_CHECK_FOR_FENCE's branch, after any MakeRoom, before the
- * packet's stores): the alias window, then the cap. The writer never fences the mirror. */
+ * packet's stores): the alias window, then (mode 1) the trickle, then the cap. The writer
+ * never fences the mirror. */
 void _grShadowRoom(GrGC *gc, long writeSize)
 {
   H5SF_WORD *fp = gc->cmdTransportInfo.fifoPtr;
@@ -160,6 +241,7 @@ void _grShadowRoom(GrGC *gc, long writeSize)
       gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoStart;
       gc->sf.copyPtr = gc->cmdTransportInfo.fifoStart;
       gc->sf.recycles++;
+      h5sfRingClear(&gc->sf);
     }
     return;
   }
@@ -174,6 +256,7 @@ void _grShadowRoom(GrGC *gc, long writeSize)
     }
     return;
   }
+  if (gc->sf.trickle) h5sfTrickle(gc, fp);
   end = h5sfCapEnd((unsigned long) gc->sf.copyPtr, (unsigned long) fp, gc->sf.cap, gc->sf.keep);
   if (end != (unsigned long) gc->sf.copyPtr) {
     gc->sf.bytes[H5SF_D_CAP] += h5sfCopy(gc, (H5SF_WORD *) end);
@@ -205,12 +288,15 @@ void _grShadowWrap(GrGC *gc)
   }
   gc->sf.wraps++;
   gc->sf.copyPtr = gc->cmdTransportInfo.fifoStart;
+  h5sfRingClear(&gc->sf);                               /* the lap's packet ends are all copied */
 }
 
 /* Install a mirror the glue (or a harness) has allocated: `mirror` holds fifoSize bytes
  * at the card's offsets (aliased: `window` > 0). Called at the end of grSstWinOpenExt
  * (_grShadowOpen), after the open's own commands went to the card direct: fifoPtr can be
- * anywhere in the ring, so the pointers move by the delta and copyPtr starts at fifoPtr. */
+ * anywhere in the ring, so the pointers move by the delta and copyPtr starts at fifoPtr.
+ * Mode 1 trickles only when the caller has set gc->sf.lead, cpb16, bpc16, leadCyc, lineCyc
+ * and ring (the glue: from the measured TSC rate); otherwise it runs as mode 2 would. */
 void _grShadowArm(GrGC *gc, H5SF_WORD *mirror, unsigned long window, int mode,
                   unsigned long cap, unsigned long slice)
 {
@@ -223,12 +309,12 @@ void _grShadowArm(GrGC *gc, H5SF_WORD *mirror, unsigned long window, int mode,
   gc->sf.window = window;
   gc->sf.cap = (cap > capMax) ? capMax : cap;
   if (slice < H5SF_LINE) slice = H5SF_LINE;
-  gc->sf.slice = slice;   /* P2's knob (the trickle's lead): read and logged, not used by P1 */
-  /* keep 0: P1's cap copies the whole backlog, to fifoPtr. fifoPtr is published only at a
-   * packet's end, so the card never holds part of a packet whose rest waits in the mirror
-   * (a header arriving long before its payload: the design's "hole counting with gaps").
-   * A keep > 0 (h5sfCapEnd: down to cap - slice, whole lines) can end inside a packet;
-   * that is P2's, and P2 must end it on a packet boundary or prove the gap safe. */
+  gc->sf.slice = slice;   /* mode 1's largest trickle copy; read and logged, not used, in modes 2 and 3 */
+  /* keep 0, every mode: the cap copies the whole backlog, to fifoPtr. fifoPtr is published
+   * only at a packet's end, so the card never holds part of a packet whose rest waits in the
+   * mirror (a header arriving long before its payload: the design's "hole counting with gaps").
+   * A keep > 0 (h5sfCapEnd: down to cap - slice, whole lines) can end inside a packet; mode 1's
+   * trickle does not use it - it ends on the packet ends its ring records. */
   gc->sf.keep = 0;
   gc->sf.savedFenceLimit = _GlideRoot.environment.fenceLimit;
   gc->sf.fenceLimit = (_GlideRoot.environment.fenceLimit < H5SF_MIN_FENCE)
@@ -247,9 +333,17 @@ void _grShadowArm(GrGC *gc, H5SF_WORD *mirror, unsigned long window, int mode,
   gc->sf.wtAlways = (mode == H5SF_MODE_BISECT);
   gc->sf.refused = H5SF_R_NONE;
   gc->sf.disarm = H5SF_X_NONE;
+  h5sfRingClear(&gc->sf);
+  gc->sf.trickle = (mode == H5SF_MODE_TRICKLE && gc->sf.ring && gc->sf.lead && gc->sf.cpb16 &&
+                    gc->sf.bpc16 && gc->sf.leadCyc && gc->sf.lineCyc);
   /* the card has had up to fenceLimit - 1 dwords since Glide's own last fence: start the
    * card-side count from a fence of our own */
   h5sfFence(gc);
+  if (gc->sf.trickle) {
+    /* the open's own commands may still be draining: the model starts full */
+    gc->sf.tDrain = H5SF_TSC() + gc->sf.leadCyc;
+    gc->sf.tReady = h5sfReady(gc->sf.tDrain, gc->sf.leadCyc, gc->sf.lineCyc);
+  }
   gc->sf.on = 1;
   _grShadowArmed++;
 }

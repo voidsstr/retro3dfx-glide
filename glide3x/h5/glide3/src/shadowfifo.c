@@ -2,7 +2,8 @@
 ** shadowfifo.c - [retro3dfx SHADOWFIFO] FX_GLIDE_SHADOWFIFO: the shadow
 ** command FIFO's glue - the switch, the mirror, the log line.
 **
-** Clean-room lane (voodoo-cleanroom h5 Glide), 094m, phase P1. What the
+** Clean-room lane (voodoo-cleanroom h5 Glide), 094n, phase P2 (mode 1, the
+** trickle; P1, modes 2 and 3, was 094m). What the
 ** shadow does, its modes and knobs: h5shadow.h. The engine that moves the
 ** bytes and keeps the card in order: h5shadowx.h (compiled here, and by
 ** retro-agent's host harness tests/native/harness/h5_shadowfifo.c against a
@@ -27,6 +28,15 @@
 ** CloseHandle, GetCurrentProcessId and GetModuleHandleA were imported
 ** already. A call that fails leaves the context direct, with the reason in
 ** the log line - never a crash.
+**
+** MODE 1 (the trickle) also needs, once per process at its first eligible
+** open: CPUID's TSC bit (refused no-tsc without it, so rdtsc never runs on a
+** CPU without one), and the TSC's rate, measured over Sleep(50) against
+** QueryPerformanceCounter/Frequency (resolved through GetProcAddress too;
+** fifostat.c's method) - a missing entry or a rate that makes no sense is
+** no-tsc as well. Then a 64 KB ring for the packet ends (VirtualAlloc; refused
+** ring-alloc when it fails). Sleep was imported already. Modes 2 and 3 make
+** none of these calls: their kernel32 calls are 094m's.
 */
 #include <3dfx.h>
 #include <glidesys.h>
@@ -66,6 +76,11 @@ static sfgUnviewProc sfgUnview;
 static sfgVallocProc sfgValloc;
 static sfgVfreeProc  sfgVfree;
 static sfgWriteProc  sfgWrite;
+
+typedef BOOL   (WINAPI *sfgQpcProc)(LARGE_INTEGER *);
+
+static int        sfgTscDone;        /* mode 1: the TSC's rate was measured (once per process) */
+static h5sf_u64   sfgTscHz;          /* 0: no TSC, no QueryPerformanceCounter, or no sane rate */
 
 static int      sfgCfgRead;          /* the environment was read (once per process) */
 static h5sf_cfg sfgCfg;
@@ -117,7 +132,8 @@ static void
 sfgReadCfg(void)
 {
   static char mode[SFG_KNOB], slice[SFG_KNOB], cap[SFG_KNOB], alias[SFG_KNOB];
-  const char *m, *s, *c, *a, *log;
+  static char lead[SFG_KNOB], bw[SFG_KNOB];
+  const char *m, *s, *c, *a, *l, *b, *log;
   if (sfgCfgRead)
     return;
   sfgCfgRead = 1;
@@ -126,6 +142,9 @@ sfgReadCfg(void)
   c = sfgKnob("FX_GLIDE_SHADOWFIFO_CAP", cap);
   a = sfgKnob("FX_GLIDE_SHADOWFIFO_ALIAS", alias);
   h5sfConfigure(&sfgCfg, m, s, c, a);
+  l = sfgKnob("FX_GLIDE_SHADOWFIFO_LEAD", lead);
+  b = sfgKnob("FX_GLIDE_SHADOWFIFO_BW", bw);
+  h5sfConfigureTrickle(&sfgCfg, l, b);
   /* the knobs are parsed; the log's path is the last hwcGetenv answer read */
   log = hwcGetenv("FX_GLIDE_SHADOWFIFO_LOG");
   sfgLog[0] = 0;
@@ -143,7 +162,7 @@ sfgReadCfg(void)
 static void
 sfgWriteLine(GrGC *gc, const char *why)
 {
-  char line[1024];
+  char line[2048];                             /* v2's line: under 1 KB with real counts */
   unsigned n;
   HANDLE h;
   DWORD done = 0;
@@ -162,11 +181,16 @@ sfgWriteLine(GrGC *gc, const char *why)
   CloseHandle(h);
 }
 
-/* every view of the aliased mirror, or the plain block, given back */
+/* every view of the aliased mirror, or the plain block, given back - and mode 1's ring */
 static void
 sfgFree(GrGC *gc)
 {
   unsigned long i;
+  if (gc->sf.ring) {
+    if (sfgVfree)
+      sfgVfree(gc->sf.ring, 0, MEM_RELEASE);
+    gc->sf.ring = NULL;
+  }
   if (gc->sf.viewBase) {
     if (gc->sf.views) {
       for (i = 0; i < gc->sf.views; i++)
@@ -179,6 +203,100 @@ sfgFree(GrGC *gc)
   gc->sf.viewBase = NULL;
   gc->sf.views = 0;
   gc->sf.mirror = NULL;
+}
+
+#ifndef H5SF_HAVE_TSC
+/* CPUID's TSC bit (leaf 1, EDX bit 4), behind the EFLAGS.ID test for CPUID itself: rdtsc on
+ * a CPU without a TSC is #UD, so mode 1 is refused there rather than run. i386 only; the
+ * same sequence as fifostat.c's fsgHaveTsc, which runs on .124. */
+static int
+sfgHaveTsc(void)
+{
+  unsigned int f0, f1, a, b, c, d;
+  __asm__ __volatile__("pushfl\n\t"
+                       "pushfl\n\t"
+                       "popl %0\n\t"
+                       "movl %0, %1\n\t"
+                       "xorl $0x200000, %0\n\t"
+                       "pushl %0\n\t"
+                       "popfl\n\t"
+                       "pushfl\n\t"
+                       "popl %0\n\t"
+                       "popfl\n\t"
+                       : "=&r"(f0), "=&r"(f1) : : "cc");
+  if (!((f0 ^ f1) & 0x200000))
+    return 0;                                  /* no CPUID: a 486 or older */
+  __asm__ __volatile__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0));
+  if (a < 1)
+    return 0;
+  __asm__ __volatile__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1));
+  return (d >> 4) & 1;
+}
+#define H5SF_HAVE_TSC() sfgHaveTsc()
+#endif
+
+/* (a / c) * b + (a % c) * b / c: a x b / c with no 64-bit overflow for a TSC span and a QPC rate */
+static h5sf_u64
+sfgMulDiv(h5sf_u64 a, h5sf_u64 b, h5sf_u64 c)
+{
+  return (a / c) * b + ((a % c) * b) / c;
+}
+
+/* Mode 1: the TSC's rate in Hz, measured once per process over Sleep(50) against
+ * QueryPerformanceFrequency (fifostat.c's method). 0: no TSC, no QueryPerformanceCounter, or
+ * a measurement that makes no sense - the open is then refused no-tsc. */
+static h5sf_u64
+sfgTscRate(void)
+{
+  HMODULE k32;
+  sfgQpcProc qpc, qpf;
+  LARGE_INTEGER f, q0, q1;
+  h5sf_u64 t0, t1;
+  if (sfgTscDone)
+    return sfgTscHz;
+  sfgTscDone = 1;
+  sfgTscHz = 0;
+  if (!H5SF_HAVE_TSC())
+    return 0;
+  k32 = GetModuleHandleA("kernel32.dll");
+  if (!k32)
+    return 0;
+  qpf = (sfgQpcProc) GetProcAddress(k32, "QueryPerformanceFrequency");
+  qpc = (sfgQpcProc) GetProcAddress(k32, "QueryPerformanceCounter");
+  if (!qpf || !qpc || !qpf(&f) || f.QuadPart <= 0 || !qpc(&q0))
+    return 0;
+  t0 = H5SF_TSC();
+  Sleep(50);
+  if (!qpc(&q1))
+    return 0;
+  t1 = H5SF_TSC();
+  if (q1.QuadPart <= q0.QuadPart || t1 <= t0)
+    return 0;
+  sfgTscHz = sfgMulDiv(t1 - t0, (h5sf_u64) f.QuadPart, (h5sf_u64) (q1.QuadPart - q0.QuadPart));
+  return sfgTscHz;
+}
+
+/* Mode 1: the model's constants from the TSC's rate and the knobs, and the packet-end ring.
+ * 0, or a refusal (no-tsc, ring-alloc); the ring is freed by sfgFree on any later failure. */
+static int
+sfgTrickleSetup(GrGC *gc)
+{
+  unsigned long cpb16, bpc16, leadCyc, lineCyc;
+  const h5sf_u64 hz = sfgTscRate();
+  if (!hz || !h5sfModelParams(hz, sfgCfg.bw, sfgCfg.lead, &cpb16, &bpc16, &leadCyc, &lineCyc))
+    return H5SF_R_TSC;
+  gc->sf.ring = (unsigned int *) sfgValloc(NULL, H5SF_RING * sizeof(unsigned int),
+                                           MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!gc->sf.ring)
+    return H5SF_R_RING;
+  gc->sf.lead = sfgCfg.lead;
+  gc->sf.bw = sfgCfg.bw;
+  gc->sf.tscMhz = (unsigned long) ((hz + 500000ull) / 1000000ull);
+  gc->sf.cpb16 = cpb16;
+  gc->sf.bpc16 = bpc16;
+  gc->sf.leadCyc = leadCyc;
+  gc->sf.lineCyc = lineCyc;
+  return H5SF_R_NONE;
 }
 
 /* The aliased mirror: one 64 KB section mapped `views` times back to back. An
@@ -262,6 +380,10 @@ _grShadowOpen(GrGC *gc)
   gc->sf.cap = gc->sf.slice = 0;
   gc->sf.fenceLimit = 0;
   gc->sf.disarm = H5SF_X_NONE;
+  gc->sf.trickle = 0;
+  gc->sf.trickleMisses = gc->sf.slowCopies = gc->sf.maxRing = 0;
+  gc->sf.lead = gc->sf.bw = gc->sf.tscMhz = 0;
+  gc->sf.cpb16 = gc->sf.bpc16 = gc->sf.leadCyc = gc->sf.lineCyc = 0;
   gc->sf.requested = 1;
   gc->sf.mode = sfgCfg.mode;
   gc->sf.opens++;
@@ -282,6 +404,8 @@ _grShadowOpen(GrGC *gc)
     if (!sfgValloc || !sfgVfree || (sfgCfg.alias && (!sfgMap || !sfgView || !sfgUnview)))
       r = H5SF_R_KERNEL32;
   }
+  if (r == H5SF_R_NONE && sfgCfg.mode == H5SF_MODE_TRICKLE)
+    r = sfgTrickleSetup(gc);                    /* the TSC's rate (once per process) and the ring */
   if (r == H5SF_R_NONE) {
     if (sfgCfg.alias) {
       views = h5sfViews(e.fifoSize, H5SF_WINDOW);
@@ -322,7 +446,7 @@ _grShadowClose(GrGC *gc, int reopen)
     return;
   if (gc->sf.on)
     _grShadowDisarm(gc, H5SF_X_CLOSE);
-  if (gc->sf.viewBase)
+  if (gc->sf.viewBase || gc->sf.ring)
     sfgFree(gc);
   if (gc->sf.logPending) {
     gc->sf.logPending = 0;

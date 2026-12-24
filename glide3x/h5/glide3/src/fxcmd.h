@@ -292,8 +292,9 @@ if (!gc->cmdTransportInfo.autoBump && \
 #define GLIDE_SHADOWFIFO 1 /* [retro3dfx SHADOWFIFO] */
 #endif /* [retro3dfx SHADOWFIFO] */
 #if GLIDE_SHADOWFIFO /* [retro3dfx SHADOWFIFO] armed, fenceLimit is INT_MIN, so every room check takes the fence */
-/* [retro3dfx SHADOWFIFO] branch below, after any MakeRoom and before the packet's stores: the shadow's cap and */
-/* [retro3dfx SHADOWFIFO] alias window run there, and the writer never fences the mirror. Off, the branch is */
+/* [retro3dfx SHADOWFIFO] branch below, after any MakeRoom and before the packet's stores: the shadow's alias */
+/* [retro3dfx SHADOWFIFO] window, mode 1's trickle (fifoPtr is a packet's end here) and the cap run there, */
+/* [retro3dfx SHADOWFIFO] and the writer never fences the mirror. Off, the branch is */
 /* [retro3dfx SHADOWFIFO] taken once per fenceLimit dwords and adds one test of gc->sf.on. */
 #define H5SF_ROOM_HOOK(__ws) if (gc->sf.on) _grShadowRoom(gc, (long) (__ws)); else /* [retro3dfx SHADOWFIFO] */
 #else /* [retro3dfx SHADOWFIFO] */
