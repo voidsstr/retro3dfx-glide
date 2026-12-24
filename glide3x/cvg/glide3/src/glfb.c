@@ -1105,9 +1105,15 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
              * 'backwards' in physical memory if there was no logical
              * 0 tile in the current read.  
              */
+            /* [retro3dfx voodoo2] The logical 1 tile ends at `end - kTileSize` in physical
+             * memory. 3dfx's source also subtracted sizeof(FxU16), so a region that starts
+             * part-way into a 64-pixel group and ends in its second half lost its last
+             * pixel on every row: x 608, width 32 of the third colour buffer got 31
+             * (.243, 2026-12-23; 3dfx's 3.02.02 returns 32). Every (x, width) of a
+             * 1024-pixel row checked on the host: tests/python/test_voodoo2_lfbread.py. */
             tilePtr      = (const FxU32*)(((unsigned long)srcData - tileSlopAdjust) & tileSlopMask);
             tileEnd      = (const FxU32*)MIN((((unsigned long)tilePtr + kTileSize) & ~kTileMask), 
-                                             (unsigned long)end - kTileSize - sizeof(FxU16));
+                                             (unsigned long)end - kTileSize);
             tileEndAlign = (const FxU32*)((unsigned long)tileEnd & ~0x03UL);
 
             if (tilePtr < tileEnd) {
